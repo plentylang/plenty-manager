@@ -1,17 +1,17 @@
 # Plenty toolchain manager
 
 A native manager written in Plenty, with offline compiler proxies, exact project
-pins, side-by-side installations, signed catalogs and confined installation.
+pins, side-by-side installations, GitHub Releases downloads and confined installation.
 Linux x86_64 GNU is the initial implementation target. This local repository has
 no remote and publishes nothing.
 
-**Not ready for distribution:** the compiler prerequisite `Command.exec` must
-first be merged and published. Release builds must pin that already published
-compiler and adopt reviewed official HTTPS endpoints and an Ed25519 trust root.
-The checked-in trust module deliberately has no key or endpoint. Its `install`
-and `update` commands fail closed. Tests inject a separate fixture-only build;
-production builds cannot enable fixture transport through an environment variable
-or command-line argument. No private key or invented official key is committed.
+Compiler versions come directly from **`cjrh/plenty` GitHub Releases**. The
+repository identity and verified system TLS authenticate downloads; no separate
+catalog, signing key or metadata publication service is required.
+
+The compiler prerequisite `Command.exec` must be merged and published before
+releasing manager binaries built with that compiler. This repository is a local
+implementation, with no remote or binary publication.
 
 ## Build and qualification
 
@@ -24,8 +24,8 @@ python3 scripts/build.py --compiler /absolute/path/to/plenty --out target/native
 PLENTY_MANAGER_COMPILER=/absolute/path/to/plenty python3 -B -m unittest discover -s tests -v
 ```
 
-The test-only signer needs `requirements-dev.txt`; neither Python, cryptography,
-Rust, Cargo nor a Plenty compiler is needed to run the native manager. The build
+The tests use only Python's standard library. Neither Python, Rust, Cargo nor a
+Plenty compiler is needed to run the native manager. The build
 receipt records exact compiler/manager SHA-256 identities and compiler version.
 Only native Linux x86_64 GNU builds are admitted. ARM, macOS and Windows manager
 binaries remain unqualified even though compiler release archives exist there.
@@ -66,7 +66,7 @@ version = "0.8.30"
 ```
 
 in `plenty-toolchain.toml`. The example is a selection illustration, not a claim
-that a signed manager catalog for that version has been published. Selection is
+about the versions available in any particular release listing. Selection is
 explicit `run`, then `PLENTY_TOOLCHAIN`, nearest pin from cwd upward, then default.
 Unknown fields, malformed TOML, missing versions, ranges/channels and leading
 zeros fail. Each numeric version part is capped at nine decimal digits. Invalid
@@ -74,7 +74,7 @@ higher-priority selections never fall through. Discovery does not follow source
 filenames, dependency pins or `--manifest-path`. `package.plenty-version` retains
 its minimum-compatibility meaning.
 
-Dispatch, show, list, default and remove do not read the catalog or use networking.
+Dispatch, show, list, default and remove do not read release metadata or use networking.
 No invocation silently installs anything. Missing selections print the exact
 install command. Run accepts only `plenty` and `plentyc`, uses the absolute
 installation path, preserves cwd/environment/native argument bytes and streams,
@@ -113,8 +113,7 @@ Removal needs the exclusive lease. Tools launched through the proxies or `run` r
 
 The journal is bounded to 10,000 manager-home entries. Before reaching that bound,
 stop all manager/proxy processes, retain the highest valid `state-N` file, and
-archive older state files outside the manager home. Never delete the latest state:
-it carries the release-metadata replay high-water mark. Automatic compaction,
+archive older state files outside the manager home. Retain the latest state because it carries the current default. Automatic compaction,
 manager self-update, development toolchains and moving channels are deferred.
 These bounds and state retention are implementation limits, not a second backlog.
 
@@ -125,43 +124,42 @@ Authentication/installation failures leave an existing default unchanged.
 Atomicity covers process interruption; power-loss durability across directory
 entry persistence is not claimed.
 
-## Release metadata and trust contract prepared for review
+## GitHub Releases downloads
 
-No production trust decision is silently assumed. Build configuration uses exactly
-`endpoint`, `artifact_prefix`, `key_id`, `public_key_hex`. Both URLs must be HTTPS,
-without credentials/query/fragment; the artifact prefix ends in `/`. Every download
-uses verified system TLS, disallows redirects, and stays at the compiled endpoint
-or artifact prefix. Runtime mirror/key overrides do not exist.
+The compiled repository is `cjrh/plenty`, matching the compiler repository's
+release workflow. There is no runtime repository/mirror override. `install X.Y.Z`
+reads that repository's `vX.Y.Z` release through GitHub's HTTPS API. `update`
+reads up to ten pages of 100 releases and selects the highest exact stable version
+with both assets for this host; it ignores drafts, prereleases and unrelated tags.
+It fails clearly if the complete listing exceeds that bound. Used API fields are
+mandatory and typed; additional GitHub fields are accepted for compatibility.
 
-The envelope is strict JSON with `key_id`, canonical padded-base64 `payload`, and
-64-byte Ed25519 `signature`. Ed25519 authenticates the exact decoded payload bytes;
-no JSON canonicalization is required by verification. The payload is strict JSON:
+The existing release workflow supplies:
 
-```json
-{"schema":1,"sequence":1,"expires":1795000000,"artifacts":[{"version":"0.8.30","host":"x86_64-unknown-linux-gnu","url":"https://distribution.example.invalid/releases/plenty-0.8.30-x86_64-unknown-linux-gnu.tar.gz","size":1234,"sha256":"0000000000000000000000000000000000000000000000000000000000000000"}]}
+```
+plenty-X.Y.Z-x86_64-unknown-linux-gnu.tar.gz
+plenty-X.Y.Z-x86_64-unknown-linux-gnu.tar.gz.sha256
 ```
 
-That is a schema illustration; its URL, identity, expiry and digest are not a real
-release. Catalogs expire within 31 days, use a positive monotonic sequence and
-reject duplicate identities. Persisted sequence/digest reject rollback and same-
-sequence equivocation. Exact installs may intentionally select older compilers;
-update cannot downgrade the default. A fresh manager with no persisted state is
-protected by signature/expiry, not by knowledge of a sequence it has never seen.
-The trusted system clock and retention of manager state are explicit assumptions.
+Both asset names and browser-download URLs must match the selected repository,
+tag and host. The checksum file must identify that exact archive. SHA-256 and the
+API's archive size detect inconsistent/truncated downloads; authentication comes
+from GitHub HTTPS and the configured repository. Exact installs may select older
+stable versions intentionally; update refuses to downgrade the current default.
+There are no catalog signatures, trust roots, expiry checks or replay counters.
 
-Key distribution/rotation is by an explicitly verified manager-binary replacement
-with the new reviewed public key. There is no online trust-root replacement or
-self-update protocol. An official operational key handoff and recovery procedure
-must be adopted before publishing an automatic installer. Existing trust revocation
-requires replacing that binary; this is a deliberately limited initial mechanism.
+Every network hop uses system certificate and hostname verification. API redirects
+are rejected. Asset redirects are followed at most five times, only over HTTPS
+to the same repository's GitHub release path or GitHub's
+`release-assets.githubusercontent.com`/`objects.githubusercontent.com` hosts.
+No credentials are sent; HTTP downgrades, userinfo, fragments and nonstandard
+ports are rejected. The default build enables these downloads directly.
 
-`build.py --trust reviewed.json` compiles those reviewed values. `catalog.py payload`
-creates exact artifact records, size and SHA-256; an offline signer signs the exact
-payload bytes; `catalog.py envelope` wraps that 64-byte signature. The helper never
-reads private keys or publishes releases. Old exact-version artifacts must remain
-in later catalogs if installation of those versions remains supported.
+Tests compile a separate build that maps the same canonical URLs to local fixture
+responses. Runtime CLI/environment settings cannot enable fixture transport.
+`build.py` records the selected repository and exact compiler/manager identities.
 
-Metadata is bounded to 1 MiB, archives to 512 MiB, inflated content to 1 GiB,
+Each API response is bounded to 16 MiB, checksum files to 4 KiB, archives to 512 MiB, inflated content to 1 GiB,
 entries to 50,000 and individual extracted files to 512 MiB. Downloads currently
 use an owning bounded buffer before hashing and staging, so peak memory includes
 the complete compressed archive. Gzip integrity is checked completely; archive
@@ -173,16 +171,19 @@ atomically into the installation namespace, refusing identity conflicts.
 
 ## Validation scope
 
-The suite uses real native manager executables and signed local archives. It
+The suite uses real native manager executables and GitHub-shaped local release fixtures. It
 exercises multiple releases/projects, precedence, strict pins, native argv bytes,
 Unicode paths, nested/offline selection, status, active leases, explicit updates,
-corruption, replay/signature/expiry failure, hostile extraction and recovery.
+corruption, release filtering/pagination, repository and redirect policy, hostile
+extraction and recovery.
 Native setup/install/dispatch run with an empty PATH to demonstrate that runtime
 installation needs no language/compiler/build tools. Fixture compilers are simple
 local scripts; this does not qualify real published compiler archives or minimum
-glibc compatibility. Real official HTTPS distribution, production key operations,
-minimum-host packaging (including runtime/Rust third-party notices), disk-exhaustion injection and physical interruption stress
-remain release qualification gates. The compiler prerequisite separately tests
+glibc compatibility. A live HTTPS check installed the official `cjrh/plenty` v0.8.30 Linux archive,
+including matching engines, verified its checksum and ran the selected compiler.
+Minimum-host packaging (including runtime/Rust third-party notices),
+disk-exhaustion injection and physical interruption stress remain release
+qualification gates. The compiler prerequisite separately tests
 PID preservation, terminating signals, byte arguments/environment, failed exec and
 descriptor restoration.
 

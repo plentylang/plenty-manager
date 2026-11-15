@@ -1,5 +1,4 @@
-"""Native integration against signed local fixtures; never contacts the network."""
-import base64
+"""Native integration against GitHub release fixtures; never contacts the network."""
 import hashlib
 import io
 import json
@@ -12,12 +11,12 @@ import tempfile
 import time
 import unittest
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-
 ROOT = Path(__file__).resolve().parents[1]
 COMPILER = os.environ['PLENTY_MANAGER_COMPILER']
 HOST = 'x86_64-unknown-linux-gnu'
+REPOSITORY = 'cjrh/plenty'
+API = f'https://api.github.com/repos/{REPOSITORY}/releases'
+DOWNLOAD = f'https://github.com/{REPOSITORY}/releases/download'
 
 
 class Manager(unittest.TestCase):
@@ -27,22 +26,19 @@ class Manager(unittest.TestCase):
         cls.base = Path(cls.work.name)
         cls.source = cls.base / 'source'
         shutil.copytree(ROOT / 'src', cls.source)
-        cls.key = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
-        public = cls.key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
-        cls.catalog = cls.base / 'catalog.json'
-        (cls.source / 'trust.plenty').write_text(
+        cls.fixtures = cls.base / 'responses'
+        cls.fixtures.mkdir()
+        (cls.source / 'release_source.plenty').write_text(
             'pub const fixture_transport: bool = True\n'
-            'pub const artifact_prefix: str = \"\"\n'
-            f'pub const endpoint: str = {json.dumps(str(cls.catalog), ensure_ascii=False)}\n'
-            'pub const key_id: str = "fixture-only"\n'
-            'pub const public_key: bytes = b"' + ''.join(f'\\x{b:02x}' for b in public) + '"\n'
+            f'pub const fixture_directory: str = {json.dumps(str(cls.fixtures), ensure_ascii=False)}\n'
+            f'pub const repository: str = "{REPOSITORY}"\n'
             'pub const build_compiler: str = "test compiler"\n')
         cls.manager = cls.base / 'plenty-manager'
         subprocess.run([COMPILER, '--fast-compile', '--compile', str(cls.source / 'main.plenty'), '-o', str(cls.manager)], check=True)
         cls.artifacts = []
         for version in ('0.1.0', '0.2.0'):
             cls.artifacts.append(cls.archive(version))
-        cls.sign()
+        cls.publish()
         (cls.base / 'plenty').symlink_to(cls.manager)
         (cls.base / 'plentyc').symlink_to(cls.manager)
 
@@ -76,18 +72,40 @@ class Manager(unittest.TestCase):
         return dict(version=version, host=HOST, url=str(dest), size=len(content), sha256=hashlib.sha256(content).hexdigest())
 
     @classmethod
-    def sign(cls, sequence=1, expires=None, artifacts=None, key=None):
-        payload = json.dumps(dict(schema=1, sequence=sequence, expires=expires or int(time.time()) + 3600,
-                                  artifacts=artifacts or cls.artifacts), separators=(',', ':')).encode()
-        cls.catalog.write_text(json.dumps(dict(key_id='fixture-only', payload=base64.b64encode(payload).decode(),
-                                               signature=base64.b64encode((key or cls.key).sign(payload)).decode())))
+    def response(cls, url, content):
+        dest = cls.fixtures / hashlib.sha256(url.encode()).hexdigest()
+        if dest.is_symlink():
+            dest.unlink()
+        dest.write_bytes(content)
+        return dest
+
+    @classmethod
+    def publish(cls, artifacts=None, releases=None):
+        data = []
+        for item in cls.artifacts if artifacts is None else artifacts:
+            version = item['version']
+            name = f"plenty-{version}-{item['host']}.tar.gz"
+            url = f'{DOWNLOAD}/v{version}/{name}'
+            release = dict(tag_name=f'v{version}', draft=False, prerelease=False, body='ignored API field',
+                           assets=[dict(name=name, size=item['size'], browser_download_url=url),
+                                   dict(name=name+'.sha256', size=64+2+len(name)+1,
+                                        browser_download_url=url+'.sha256')])
+            data.append(release)
+            cls.response(url, Path(item['url']).read_bytes())
+            cls.response(url+'.sha256', f"{item['sha256']}  {name}\n".encode())
+        if releases is not None:
+            data = releases
+        cls.response(API+'?per_page=100&page=1', json.dumps(data).encode())
+        for release in data:
+            cls.response(API+'/tags/'+release['tag_name'], json.dumps(release).encode())
+        return data
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(dir=self.base, prefix='home ü ')
         self.home = Path(self.temp.name) / 'manager'
         self.env = os.environ | {'PLENTY_MANAGER_HOME': str(self.home), 'PATH': f'{self.base}:/usr/bin:/bin'}
         self.env.pop('PLENTY_TOOLCHAIN', None)
-        self.sign()
+        self.publish()
 
     def tearDown(self):
         self.temp.cleanup()
@@ -123,8 +141,8 @@ class Manager(unittest.TestCase):
         self.assertEqual(result.returncode, 43)
         (member / 'plenty-toolchain.toml').write_text('[toolchain]\nversion="0.1.0"\n')
         self.assertIn(b'compiler 0.1.0', self.run_manager('--version', executable=self.base/'plenty', cwd=member).stdout)
-        # No catalog exists: every dispatch/inspection path still works offline.
-        self.catalog.unlink()
+        # Release metadata is unavailable: dispatch/inspection still work offline.
+        self.response(API+'?per_page=100&page=1', b'not JSON')
         self.run_manager('show', cwd=member)
         self.run_manager('list')
         self.run_manager('run', '0.1.0', '--', 'plenty', '--version')
@@ -158,25 +176,48 @@ class Manager(unittest.TestCase):
         self.run_manager('remove', '0.1.0')
         self.run_manager('run', '0.1.0', '--', 'plenty', success=False)
 
-    def test_signature_expiry_replay_and_archive_corruption(self):
+    def test_github_release_metadata_and_archive_corruption(self):
         self.run_manager('install', '0.1.0')
-        self.sign(sequence=2)
+        self.run_manager('default', '0.1.0')
+        # Repeated exact installs work; adjacent checksums are consistency checks.
         self.run_manager('install', '0.1.0')
-        self.sign(sequence=1)
+        self.response(API+'/tags/v0.1.0', b'{"tag_name":"v0.1.0"}')
+        self.run_manager('install', '0.1.0', success=False)
+        data = self.publish()
+        data[1]['assets'][0]['browser_download_url'] = 'https://github.com/another/repo/releases/download/v0.2.0/archive'
+        self.publish(releases=data)
+        self.assertIn(b'configured GitHub repository', self.run_manager('update', success=False).stderr)
+        self.publish()
+        url = f'{DOWNLOAD}/v0.2.0/plenty-0.2.0-{HOST}.tar.gz'
+        self.response(url, b'corrupt download')
         self.run_manager('update', success=False)
-        self.sign(sequence=3, expires=int(time.time())-1)
-        self.run_manager('update', success=False)
-        self.sign(sequence=3, key=Ed25519PrivateKey.generate())
-        self.run_manager('update', success=False)
-        self.sign(sequence=3)
-        archive = Path(self.artifacts[1]['url'])
-        saved = archive.read_bytes()
-        try:
-            archive.write_bytes(saved[:-5] + b'xxxxx')
-            self.run_manager('update', success=False)
-        finally:
-            archive.write_bytes(saved)
         self.assertFalse((self.home/'toolchains'/f'0.2.0-{HOST}').exists())
+        self.assertIn(b'0.1.0', self.run_manager('show').stdout)
+        self.publish()
+        self.response(url+'.sha256', b'0'*64 + b'  wrong-filename\n')
+        self.run_manager('update', success=False)
+
+    def test_update_filters_prereleases_drafts_and_host_assets(self):
+        data = self.publish()
+        newer = dict(data[1], tag_name='v9.0.0', prerelease=True)
+        draft = dict(data[1], tag_name='v8.0.0', draft=True)
+        missing = dict(data[1], tag_name='v7.0.0', assets=[])
+        invalid = dict(data[1], tag_name='vnot-semver')
+        self.publish(releases=[newer, draft, missing, invalid, *reversed(data)])
+        self.run_manager('update')
+        self.assertIn(b'0.2.0', self.run_manager('show').stdout)
+        self.response(API+'/tags/v0.1.0', json.dumps(newer).encode())
+        self.run_manager('install', '0.1.0', success=False)
+        self.publish(artifacts=[self.artifacts[0]])
+        self.assertIn(b'refuses to downgrade', self.run_manager('update', success=False).stderr)
+
+    def test_paginated_release_listing(self):
+        data = self.publish()
+        page = [dict(data[0], tag_name=f'v0.0.{i}', draft=True) for i in range(100)]
+        self.response(API+'?per_page=100&page=1', json.dumps(page).encode())
+        self.response(API+'?per_page=100&page=2', json.dumps(data).encode())
+        self.run_manager('update')
+        self.assertIn(b'0.2.0', self.run_manager('show').stdout)
 
     def test_native_setup_and_install_without_compiler_rust_or_python_on_path(self):
         self.env['PATH'] = ''
@@ -197,20 +238,22 @@ class Manager(unittest.TestCase):
         os.mkfifo(fifo)
         held = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
         artifacts = [dict(item) for item in self.artifacts]
-        artifacts[1]['url'] = str(fifo)
-        self.sign(sequence=2, artifacts=artifacts)
+        self.publish(artifacts=artifacts)
+        response = self.fixtures / hashlib.sha256(f'{DOWNLOAD}/v0.2.0/plenty-0.2.0-{HOST}.tar.gz'.encode()).hexdigest()
+        response.unlink()
+        response.symlink_to(fifo)
         updating = subprocess.Popen([self.manager, 'update'], env=self.env,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline:
-                records = list(self.home.glob('state-*'))
-                if any(json.loads(record.read_text())['catalog_sequence'] == 2 for record in records):
+                descriptors = Path(f'/proc/{updating.pid}/fd')
+                if any(fd.resolve() == fifo for fd in descriptors.iterdir()):
                     break
                 self.assertIsNone(updating.poll())
                 time.sleep(0.01)
             else:
-                self.fail('update never persisted verified catalog')
+                self.fail('update never reached archive read')
             updating.kill()
             updating.communicate(timeout=5)
         finally:
@@ -224,44 +267,63 @@ class Manager(unittest.TestCase):
 
     def test_duplicate_archive_entries_unknown_fields_and_unsupported_host(self):
         duplicate = self.archive('0.3.0', f'plenty-0.3.0-{HOST}/bin/plenty')
-        self.sign(sequence=1, artifacts=[duplicate])
+        self.publish(artifacts=[duplicate])
         self.run_manager('install', '0.3.0', success=False)
-        alternate = dict(self.artifacts[0], host='aarch64-unknown-linux-gnu', url='/missing-download')
-        self.sign(sequence=2, artifacts=[alternate])
-        self.assertIn(b'no matching release', self.run_manager('update', success=False).stderr)
-        envelope = json.loads(self.catalog.read_text())
-        envelope['unexpected'] = True
-        self.catalog.write_text(json.dumps(envelope))
-        self.run_manager('update', success=False)
+        alternate = dict(self.artifacts[0], host='aarch64-unknown-linux-gnu')
+        self.publish(artifacts=[alternate])
+        self.assertIn(b'no matching stable release', self.run_manager('update', success=False).stderr)
+        # Unknown GitHub API fields are accepted; mandatory fields remain typed.
+        data = self.publish()
+        data[0]['unexpected'] = {'future': [1, 2, 3]}
+        self.publish(releases=data)
+        self.run_manager('install', '0.1.0')
+        data[0]['assets'].append(dict(data[0]['assets'][0]))
+        self.publish(releases=data)
+        self.assertIn(b'duplicate GitHub release asset', self.run_manager('install', '0.1.0', success=False).stderr)
 
-    def test_release_catalog_helper_and_unconfigured_native_build(self):
+    def test_release_limits_and_malformed_checksum(self):
+        data = self.publish()
+        data[0]['assets'][0]['size'] = 536870913
+        self.publish(releases=data)
+        self.assertIn(b'invalid release asset size', self.run_manager('install', '0.1.0', success=False).stderr)
+        self.publish()
+        url = f'{DOWNLOAD}/v0.1.0/plenty-0.1.0-{HOST}.tar.gz.sha256'
+        self.response(url, b'z'*64 + f'  plenty-0.1.0-{HOST}.tar.gz\n'.encode())
+        self.run_manager('install', '0.1.0', success=False)
+        page = [dict(data[0], tag_name=f'v0.0.{i}', draft=True) for i in range(100)]
+        for number in range(1, 11):
+            self.response(API+f'?per_page=100&page={number}', json.dumps(page).encode())
+        self.assertIn(b'exceeds 1000', self.run_manager('update', success=False).stderr)
+
+    def test_production_native_build_and_https_redirect_policy(self):
         import sys
-        release = Path(self.temp.name) / f'plenty-0.1.0-{HOST}.tar.gz'
-        shutil.copyfile(self.artifacts[0]['url'], release)
-        payload = Path(self.temp.name) / 'payload.json'
-        subprocess.run([sys.executable, ROOT/'scripts'/'catalog.py', 'payload', '--archive', release,
-                        '--base-url', 'https://distribution.example.invalid/releases/', '--sequence', '1',
-                        '--expires', str(int(time.time())+3600), '--out', payload], check=True)
-        decoded = json.loads(payload.read_bytes())
-        self.assertEqual(decoded['artifacts'][0]['sha256'], self.artifacts[0]['sha256'])
-        signature = Path(self.temp.name) / 'signature'
-        signature.write_bytes(self.key.sign(payload.read_bytes()))
-        envelope = Path(self.temp.name) / 'envelope.json'
-        subprocess.run([sys.executable, ROOT/'scripts'/'catalog.py', 'envelope', '--payload', payload,
-                        '--signature', signature, '--key-id', 'fixture-only', '--out', envelope], check=True)
-        wrapped = json.loads(envelope.read_bytes())
-        self.key.public_key().verify(base64.b64decode(wrapped['signature']), base64.b64decode(wrapped['payload']))
         output = Path(self.temp.name) / 'production build'
         subprocess.run([sys.executable, ROOT/'scripts'/'build.py', '--compiler', COMPILER, '--out', output], check=True)
         receipt = json.loads((output/'build.json').read_text())
-        self.assertFalse(receipt['trust_configured'])
+        self.assertEqual(receipt['release_repository'], REPOSITORY)
         self.assertEqual(receipt['manager_sha256'], hashlib.sha256((output/'plenty-manager').read_bytes()).hexdigest())
-        self.assertIn(b'authentication is not configured', self.run_manager('install', '0.1.0',
-                      executable=output/'plenty-manager', success=False).stderr)
+        self.assertNotIn('trust_configured', receipt)
+        source = self.source/'main.plenty'
+        original = source.read_text()
+        source.write_text(original[:original.index('def main() ->')] + r'''def main() -> Result[(), Error]:
+    for target in ["https://release-assets.githubusercontent.com/file?token=abc", "https://github.com/cjrh/plenty/releases/download/v1.0.0/file", "https://objects.githubusercontent.com/file"]?:
+        if not download_url(&target)?:
+            return Err(fail("valid asset redirect rejected"))
+    for target in ["http://release-assets.githubusercontent.com/file", "https://evil.example/file", "https://github.com.evil.example/file", "https://github.com/other/repo/releases/download/v1.0.0/file", "https://user@github.com/file", "https://github.com:444/file", "https://github.com/file#fragment"]?:
+        if download_url(&target)?:
+            return Err(fail("invalid asset redirect accepted"))
+    Ok(())
+''')
+        try:
+            probe = Path(self.temp.name)/'redirect-policy'
+            subprocess.run([COMPILER, '--fast-compile', '--compile', source, '-o', probe], check=True)
+            subprocess.run([probe], check=True)
+        finally:
+            source.write_text(original)
 
     def test_hostile_archive_and_recovery(self):
         bad = self.archive('0.3.0', '../escape')
-        self.sign(artifacts=self.artifacts+[bad])
+        self.publish(artifacts=self.artifacts+[bad])
         self.run_manager('install', '0.3.0', success=False)
         self.assertFalse((self.home/'escape').exists())
         self.run_manager('recover')

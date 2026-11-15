@@ -1,4 +1,4 @@
-# Plenty's toolchain selector. Application policy is checked Plenty; crypto,
+# Plenty's toolchain selector. Application policy is checked Plenty; hashing,
 # confined archive extraction, flock and exec use the existing standard library.
 import std.archive as archive
 import std.bytes as buffers
@@ -19,7 +19,9 @@ import std.serial as serial
 import std.sync as sync
 import std.time as time
 import std.toml as toml
-import trust
+import release_source
+import std.http as http
+import std.url as urls
 from std.bytes import Bytes
 from std.fs import Root
 from std.path import Path
@@ -27,6 +29,7 @@ from std.path import Path
 const host: str = "x86_64-unknown-linux-gnu"
 const max_small: i64 = 1048576
 const max_archive: i64 = 536870912
+const max_metadata: i64 = 16777216
 
 @serial
 class Pin:
@@ -40,8 +43,6 @@ class Project:
 class State:
     sequence: i64
     default: str
-    catalog_sequence: i64
-    catalog_digest: str
 
 @serial
 class Artifact:
@@ -52,22 +53,22 @@ class Artifact:
     sha256: str
 
 @serial
-class Catalog:
-    schema: i64
-    sequence: i64
-    expires: i64
-    artifacts: list[Artifact]
+class ReleaseAsset:
+    name: str
+    size: i64
+    browser_download_url: str
 
 @serial
-class Envelope:
-    key_id: str
-    payload: Bytes
-    signature: Bytes
+class Release:
+    tag_name: str
+    draft: bool
+    prerelease: bool
+    assets: list[ReleaseAsset]
 
 enum ManagerError:
     Message(str)
 
-type Error = RangeError | encoding.EncodingError | client.ClientError | io.Partial | AllocError | IoError | io.StreamError | fs.FsError | locks.LockError | archive.ArchiveError | compress.CompressError | crypto.CryptoError | crypto.AdvancedError | serial.SerialError[toml.TomlError] | serial.SerialError[json.JsonError] | buffers.BytesError | ManagerError | OverflowError[i64] | ParseError
+type Error = RangeError | encoding.EncodingError | client.ClientError | io.Partial | AllocError | IoError | io.StreamError | fs.FsError | locks.LockError | archive.ArchiveError | compress.CompressError | crypto.CryptoError | urls.UrlError | serial.SerialError[toml.TomlError] | serial.SerialError[json.JsonError] | buffers.BytesError | ManagerError | OverflowError[i64] | ParseError
 
 def fail(message: str) -> ManagerError:
     ManagerError.Message(message)
@@ -175,11 +176,11 @@ def state(parent: &Root) -> Result[State, Error]:
                     if number > latest:
                         latest = number
     if latest == 0:
-        return Ok(State(0, "", 0, ""))
+        return Ok(State(0, ""))
     name = leaf(&f"state-{latest}"?)?
     text = optional_text(parent, &name)?.ok_or(fail("state record disappeared"))?
     value = json.load[State](text.as_bytes(), &json.codec_options())?
-    if value.sequence != latest or value.catalog_sequence < 0:
+    if value.sequence != latest:
         return Err(fail("invalid manager state"))
     if value.default != "":
         drop(version(value.default)?)
@@ -260,11 +261,26 @@ def dispatch(base: &Path, value: str, tool: &strview, arguments: &list[list[u8]]
     command.exec()?
     Err(fail("exec unexpectedly returned"))
 
+# The repository and TLS authenticate the release. Only GitHub's release asset
+# CDN redirects are followed, with certificate/hostname verification on each hop.
+def download_url(value: &strview) -> Result[bool, Error]:
+    address = urls.parse(value, 16384)?
+    if address.scheme != "https" or address.userinfo.is_some() or address.fragment.is_some():
+        return Ok(False)
+    if address.port.is_some() and address.port != Some(443):
+        return Ok(False)
+    if address.host == Some("github.com"):
+        return Ok(address.path.startswith(&f"/{release_source.repository}/releases/download/"?))
+    Ok(address.host == Some("release-assets.githubusercontent.com") or address.host == Some("objects.githubusercontent.com"))
+
 def fetch(url: &strview, limit: i64) -> Result[Bytes, Error]:
-    if trust.fixture_transport:
-        return read_path(&leaf(url)?, limit)
-    if trust.endpoint == "" or not url.startswith("https://") or (url != trust.endpoint and not url.startswith(&trust.artifact_prefix)):
-        return Err(fail("release trust is not configured; automatic installation is disabled"))
+    if release_source.fixture_transport:
+        identity = encoding.hex_text(&crypto.sha256(url.as_bytes())?)?
+        return read_path(&leaf(&f"{release_source.fixture_directory}/{identity}"?)?, limit)
+    api = f"https://api.github.com/repos/{release_source.repository}/releases"?
+    assets = f"https://github.com/{release_source.repository}/releases/download/"?
+    if not url.startswith(&f"{api}/"?) and not url.startswith(&f"{api}?"?) and not url.startswith(&assets):
+        return Err(fail("download must originate from the configured GitHub repository"))
     mut config = client.config()?
     config.redirects = 0
     config.retries = 0
@@ -272,51 +288,102 @@ def fetch(url: &strview, limit: i64) -> Result[Bytes, Error]:
     session = https.system_client(config)?
     cancel = sync.CancellationToken()?
     deadline = time.deadline_after(&time.monotonic_now(), &time.seconds(300u32))?
-    address = buffers.to_text(url.as_bytes())?
-    result = session.get(&address, &deadline, &cancel)?
-    if result.status != 200:
-        return Err(fail("release server returned a non-200 response"))
-    if result.body.len() > limit:
-        return Err(fail("release response exceeds size limit"))
-    Ok(result.body)
+    mut address = buffers.to_text(url.as_bytes())?
+    for hop in range(6):
+        mut request = client.request("GET", &address)?
+        request.headers.append(http.Header("User-Agent", "plenty-manager/0.1"))?
+        request.headers.append(http.Header("Accept", "application/vnd.github+json"))?
+        request.headers.append(http.Header("X-GitHub-Api-Version", "2022-11-28"))?
+        result = session.fetch(request, &deadline, &cancel)?
+        if result.status == 301 or result.status == 302 or result.status == 303 or result.status == 307 or result.status == 308:
+            if not url.startswith(&assets) or hop == 5:
+                return Err(fail("unexpected GitHub API redirect or too many asset redirects"))
+            field = http.find(&result.head.headers, "location").ok_or(fail("missing release redirect location"))?
+            target = result.head.headers[field].value
+            if not download_url(&target)?:
+                return Err(fail("release redirect must use HTTPS on a GitHub asset host"))
+            address = target
+            continue
+        if result.status != 200:
+            return Err(fail(f"GitHub release request returned HTTP {result.status}"?))
+        if result.body.len() > limit:
+            return Err(fail("release response exceeds size limit"))
+        return Ok(result.body)
+    Err(fail("too many release redirects"))
 
-def catalog(parent: &Root, value: &mut State) -> Result[Catalog, Error]:
-    if trust.endpoint == "" or len(trust.public_key) != 32:
-        return Err(fail("release authentication is not configured in this build; use manual archive installation until official trust roots are adopted"))
-    encoded = fetch(&trust.endpoint, max_small)?
+def release_options() -> json.CodecOptions:
     mut options = json.codec_options()
-    options.limits.max_input = 1048576
-    envelope = json.load[Envelope](&encoded, &options)?
-    if envelope.key_id != trust.key_id or not crypto.ed25519_verify(trust.public_key, &envelope.payload, &envelope.signature)?:
-        return Err(fail("catalog signature verification failed"))
-    digest = encoding.hex_text(&crypto.sha256(&envelope.payload)?)?
-    result = json.load[Catalog](&envelope.payload, &options)?
-    if result.schema != 1 or result.sequence < 1:
-        return Err(fail("unsupported release metadata schema or sequence"))
-    now = time.wall_now().seconds
-    if result.expires <= now or result.expires > now + 2678400:
-        return Err(fail("release metadata expired or exceeds the 31-day validity policy"))
-    if result.sequence < value.catalog_sequence or (result.sequence == value.catalog_sequence and digest != value.catalog_digest):
-        return Err(fail("release catalog replay or sequence equivocation"))
-    mut identities: set[str] = set()?
-    for artifact in &result.artifacts:
-        drop(version(artifact.version)?)
-        identity = f"{artifact.version}/{artifact.host}"?
-        if identity in identities:
-            return Err(fail("duplicate artifact identity in catalog"))
-        identities.add(identity)?
-        if artifact.size < 1 or artifact.size > max_archive or artifact.sha256.byte_len() != 64:
-            return Err(fail("invalid artifact size or digest"))
-        digest_bytes = encoding.hex_from_text(&artifact.sha256)?
-        if digest_bytes.len() != 32:
-            return Err(fail("invalid SHA-256 digest"))
-        if not trust.fixture_transport and (not artifact.url.startswith("https://") or trust.artifact_prefix == "" or not artifact.url.startswith(&trust.artifact_prefix)):
-            return Err(fail("artifact URL requires HTTPS"))
-    if result.sequence > value.catalog_sequence:
-        value.catalog_sequence = result.sequence
-        value.catalog_digest = digest
-        save(parent, value)?
-    Ok(result)
+    options.limits.max_input = 16777216
+    # GitHub's API has many unrelated fields and may add more. Used fields
+    # remain mandatory and typed; project pins and local records stay strict.
+    options.unknown_fields = serial.UnknownFields.Ignore
+    options
+
+def releases(requested: &strview) -> Result[list[Release], Error]:
+    endpoint = f"https://api.github.com/repos/{release_source.repository}/releases"?
+    mut result: list[Release] = []?
+    if requested != "":
+        data = fetch(&f"{endpoint}/tags/v{requested}"?, max_metadata)?
+        release = json.load[Release](&data, &release_options())?
+        if release.tag_name != f"v{requested}"? or release.draft or release.prerelease:
+            return Err(fail("requested version is not a published stable release"))
+        result.append(release)?
+        return Ok(result)
+    # Do not rely on publication order or GitHub's latest marker: update picks
+    # the highest stable semantic version that has this host's complete pair.
+    for page in range(1, 11):
+        data = fetch(&f"{endpoint}?per_page=100&page={page}"?, max_metadata)?
+        batch = json.load[list[Release]](&data, &release_options())?
+        count = len(batch)
+        for release in batch:
+            result.append(release)?
+        if count < 100:
+            return Ok(result)
+    Err(fail("GitHub release listing exceeds 1000 releases"))
+
+def release_version(release: &Release) -> Result[str, Error]:
+    if release.draft or release.prerelease or not release.tag_name.startswith("v"):
+        return Ok("")
+    candidate = release.tag_name[1:]?
+    Ok(candidate if exact(&candidate) else "")
+
+def asset_pair(release: &Release, selected: &strview) -> Result[bool, Error]:
+    name = f"plenty-{selected}-{host}.tar.gz"?
+    checksum = f"{name}.sha256"?
+    mut archives = 0
+    mut checksums = 0
+    for asset in &release.assets:
+        if asset.name == name:
+            archives += 1
+        elif asset.name == checksum:
+            checksums += 1
+    if archives > 1 or checksums > 1:
+        return Err(fail("duplicate GitHub release asset"))
+    Ok(archives == 1 and checksums == 1)
+
+def artifact(release: &Release, selected: str) -> Result[Artifact, Error]:
+    name = f"plenty-{selected}-{host}.tar.gz"?
+    prefix = f"https://github.com/{release_source.repository}/releases/download/v{selected}/"?
+    mut size = 0
+    for asset in &release.assets:
+        if asset.name == name or asset.name == f"{name}.sha256"?:
+            if asset.browser_download_url != f"{prefix}{asset.name}"?:
+                return Err(fail("release asset does not belong to the configured GitHub repository/tag"))
+            if asset.size < 1 or asset.size > max_archive:
+                return Err(fail("invalid release asset size"))
+            if asset.name == name:
+                size = asset.size
+            elif asset.size > 4096:
+                return Err(fail("release checksum file exceeds size limit"))
+    content = fetch(&f"{prefix}{name}.sha256"?, 4096)?
+    checksum = content.to_text()?.strip()?
+    expected_suffix = f"  {name}"?
+    if checksum.byte_len() != 64 + expected_suffix.byte_len() or not checksum.endswith(&expected_suffix):
+        return Err(fail("invalid release checksum file"))
+    digest = checksum[:64]?
+    if encoding.hex_from_text(&digest)?.len() != 32:
+        return Err(fail("invalid release SHA-256 digest"))
+    Ok(Artifact(selected, host, f"{prefix}{name}"?, size, digest))
 
 def newer(left: &strview, right: &strview) -> Result[bool, Error]:
     if left == "":
@@ -472,7 +539,7 @@ def execute(arguments: &list[list[u8]]) -> Result[(), Error]:
     if command == "--version":
         if len(arguments) != 2:
             return Err(fail("--version takes no arguments"))
-        print("plenty-manager 0.1.0", host, "built with", trust.build_compiler)?
+        print("plenty-manager 0.1.0", host, "built with", release_source.build_compiler)?
         return Ok(())
     if command == "setup":
         if len(arguments) != 2:
@@ -550,20 +617,23 @@ def execute(arguments: &list[list[u8]]) -> Result[(), Error]:
         if (command == "install" and len(arguments) != 3) or (command == "update" and len(arguments) != 2):
             return Err(fail("usage: install VERSION | update"))
         requested = version(decode_utf8(arguments[2])?)? if command == "install" else ""
-        releases = catalog(&parent, &mut value)?
+        available = releases(&requested)?
         mut chosen: Option[i64] = Nothing
         mut newest = ""
-        for index in range(len(releases.artifacts)):
-            artifact = &releases.artifacts[index]
-            if artifact.host == host:
+        for index in range(len(available)):
+            release = &available[index]
+            candidate = release_version(release)?
+            if candidate != "" and asset_pair(release, &candidate)?:
                 if command == "install":
-                    if artifact.version == requested:
+                    if candidate == requested:
                         chosen = Some(index)
-                elif newer(&artifact.version, &newest)?:
-                    newest = artifact.version
+                        newest = candidate
+                elif newer(&candidate, &newest)?:
+                    newest = candidate
                     chosen = Some(index)
-        index = chosen.ok_or(fail("no matching release for this host"))?
-        artifact = &releases.artifacts[index]
+        index = chosen.ok_or(fail("no matching stable release for this host"))?
+        selected_artifact = artifact(&available[index], newest)?
+        artifact = &selected_artifact
         if command == "update" and newer(&value.default, &artifact.version)?:
             return Err(fail("update refuses to downgrade the current default"))
         install(&base, artifact)?
