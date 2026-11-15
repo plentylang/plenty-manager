@@ -1,0 +1,2 @@
+# Fixture signing only; the shipped manager has no Python dependency.
+cryptography==50.0.0

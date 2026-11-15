@@ -1,0 +1,8 @@
+[package]
+name = "plenty-manager"
+version = "0.1.0"
+plenty-version = "0.8.30"
+
+[[bin]]
+name = "plenty-manager"
+path = "src/main.plenty"
