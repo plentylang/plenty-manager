@@ -9,8 +9,8 @@ Compiler versions come directly from **`cjrh/plenty` GitHub Releases**. The
 repository identity and verified system TLS authenticate downloads; no separate
 catalog, signing key or metadata publication service is required.
 
-The compiler prerequisite `Command.exec` must be merged and published before
-releasing manager binaries built with that compiler. This repository is a local
+The compiler prerequisite `Command.exec` is merged in local Plenty. Releasing
+manager binaries still requires a published compiler release containing it. This repository is a local
 implementation, with no remote or binary publication.
 
 ## Build and qualification
