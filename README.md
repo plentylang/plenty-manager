@@ -109,7 +109,7 @@ updates retain a complete prior default. A global mutation lock serializes
 installation/update/default/removal/recovery, waiting up to 30 seconds. Installed
 releases additionally use permanent per-identity lease locks; explicit descriptor
 inheritance retains a shared lease through compiler execution and nested children.
-Removal needs the exclusive lease. It does not unlink files from a running tool.
+Removal needs the exclusive lease. Tools launched through the proxies or `run` retain that lease; directly executing an internal managed compiler path bypasses this cooperation protocol and is unsupported. Manual archive installations remain separate from managed internal paths.
 
 The journal is bounded to 10,000 manager-home entries. Before reaching that bound,
 stop all manager/proxy processes, retain the highest valid `state-N` file, and
