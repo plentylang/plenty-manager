@@ -1,0 +1,651 @@
+# Plenty's toolchain selector. Application policy is checked Plenty; hashing,
+# confined archive extraction, flock and exec use the existing standard library.
+import std.archive as archive
+import std.bytes as buffers
+import std.compress as compress
+import std.crypto as crypto
+import std.env as env
+import std.encoding as encoding
+import std.http.client as client
+import std.http.https as https
+import std.fs as fs
+import std.fs.dirs as dirs
+import std.fs.lock as locks
+import std.io as io
+import std.json as json
+import std.path as path
+import std.process as process
+import std.serial as serial
+import std.sync as sync
+import std.time as time
+import std.toml as toml
+import release_source
+import std.http as http
+import std.url as urls
+from std.bytes import Bytes
+from std.fs import Root
+from std.path import Path
+
+const host: str = "x86_64-unknown-linux-gnu"
+const max_small: i64 = 1048576
+const max_archive: i64 = 536870912
+const max_metadata: i64 = 16777216
+
+@serial
+class Pin:
+    version: str
+
+@serial
+class Project:
+    toolchain: Pin
+
+@serial
+class State:
+    sequence: i64
+    default: str
+
+@serial
+class Artifact:
+    version: str
+    host: str
+    url: str
+    size: i64
+    sha256: str
+
+@serial
+class ReleaseAsset:
+    name: str
+    size: i64
+    browser_download_url: str
+
+@serial
+class Release:
+    tag_name: str
+    draft: bool
+    prerelease: bool
+    assets: list[ReleaseAsset]
+
+enum ManagerError:
+    Message(str)
+
+type Error = RangeError | encoding.EncodingError | client.ClientError | io.Partial | AllocError | IoError | io.StreamError | fs.FsError | locks.LockError | archive.ArchiveError | compress.CompressError | crypto.CryptoError | urls.UrlError | serial.SerialError[toml.TomlError] | serial.SerialError[json.JsonError] | buffers.BytesError | ManagerError | OverflowError[i64] | ParseError
+
+def fail(message: str) -> ManagerError:
+    ManagerError.Message(message)
+
+def exact(version: &strview) -> bool:
+    data = version.as_bytes()
+    if len(data) > 32:
+        return False
+    mut components = 0
+    mut digits = 0
+    mut zero = False
+    for b in data:
+        if *b == 46u8:
+            if digits == 0:
+                return False
+            unchecked:
+                components += 1
+            digits = 0
+        elif *b >= 48u8 and *b <= 57u8:
+            if digits > 0 and zero:
+                return False
+            if digits == 0:
+                zero = *b == 48u8
+            unchecked:
+                digits += 1
+            if digits > 9:
+                return False
+        else:
+            return False
+    components == 2 and digits > 0
+
+def version(value: str) -> Result[str, Error]:
+    if not exact(&value):
+        return Err(fail("expected an exact MAJOR.MINOR.PATCH version (no leading zeros)"))
+    Ok(value)
+
+def leaf(value: &strview) -> Result[Path, Error]:
+    Ok(path.from_text(value)?)
+
+def read[R: io.Reader](source: &mut R, limit: i64) -> Result[Bytes, Error]:
+    mut result = buffers.empty()?
+    mut buffer = buffers.with_capacity(16384)?
+    buffer.resize(16384, 0u8)?
+    while True:
+        count = source.read(&mut buffer, 0, 16384)?
+        if count == 0:
+            return Ok(result)
+        if count > limit - result.len():
+            return Err(fail("input exceeds configured size limit"))
+        result.extend(&buffer[:count])?
+
+def read_path(name: &Path, limit: i64) -> Result[Bytes, Error]:
+    mut file = io.open_path(name, "r")?
+    read(&mut file, limit)
+
+def text_path(name: &Path) -> Result[str, Error]:
+    data = read_path(name, max_small)?
+    Ok(data.to_text()?)
+
+def home() -> Result[Path, Error]:
+    key = encode_utf8("PLENTY_MANAGER_HOME")?
+    selected = match env.get_bytes(&key)?:
+        case Some(value):
+            if len(value) == 0:
+                return Err(fail("PLENTY_MANAGER_HOME must not be empty"))
+            path.from_bytes(value)
+        case Nothing:
+            base = dirs.data_dir()?.ok_or(fail("HOME is unset; set PLENTY_MANAGER_HOME"))?
+            base.join(&leaf("plenty-manager")?)?
+    if not selected.is_absolute():
+        return Err(fail("manager home must be absolute"))
+    fs.create_dirs(&selected)?
+    parent = fs.root(&selected)?
+    parent.set_unix_mode(0o700u32)?
+    Ok(fs.canonicalize(&selected)?)
+
+def optional_text(parent: &Root, name: &Path) -> Result[Option[str], Error]:
+    mut file = match parent.read_file(name):
+        case Ok(file):
+            file
+        case Err(IoError.System(2i32)):
+            return Ok(Nothing)
+        case Err(error):
+            return Err(error)
+    data = read(&mut file, max_small)?
+    Ok(Some(data.to_text()?))
+
+# Immutable journal records are atomically published without replacement.
+# Readers select the highest sequence. A shared mutation lock serializes writes.
+def state(parent: &Root) -> Result[State, Error]:
+    mut names = parent.names()?
+    mut latest = 0
+    mut count = 0
+    while True:
+        match names.next()?:
+            case Nothing:
+                break
+            case Some(name):
+                count += 1
+                if count > 10000:
+                    return Err(fail("manager state journal is full; retain newest record and archive older state-* records while no manager runs"))
+                name_text = name.to_text()?
+                if name_text.startswith("state-"):
+                    number = i64.parse(&name_text[6:])?
+                    if number > latest:
+                        latest = number
+    if latest == 0:
+        return Ok(State(0, ""))
+    name = leaf(&f"state-{latest}"?)?
+    text = optional_text(parent, &name)?.ok_or(fail("state record disappeared"))?
+    value = json.load[State](text.as_bytes(), &json.codec_options())?
+    if value.sequence != latest:
+        return Err(fail("invalid manager state"))
+    if value.default != "":
+        drop(version(value.default)?)
+    Ok(value)
+
+def save(parent: &Root, value: &mut State) -> Result[(), Error]:
+    value.sequence += 1
+    data = json.dump(value, &json.limits())?
+    mut file = fs.temporary_file(parent)?
+    io.write_all(&mut file.stream, &data)?
+    file.stream.sync()?
+    file.publish(&leaf(&f"state-{value.sequence}"?)?)?
+    Ok(())
+
+def installation(base: &Path, selected: &strview) -> Result[Path, Error]:
+    Ok(base.join(&leaf(&f"toolchains/{selected}-{host}"?)?)?)
+
+def selected(parent: &Root) -> Result[(str, str), Error]:
+    match env.get("PLENTY_TOOLCHAIN")?:
+        case Some(value):
+            return Ok((version(value)?, "PLENTY_TOOLCHAIN"))
+        case Nothing:
+            pass
+    mut current = env.current_dir()?
+    while True:
+        directory = fs.root(&current)?
+        match optional_text(&directory, &leaf("plenty-toolchain.toml")?)?:
+            case Some(text):
+                pin = toml.load[Project](&text, &toml.codec_options())?
+                return Ok((version(pin.toolchain.version)?, current.to_string()?))
+            case Nothing:
+                pass
+        match current.parent()?:
+            case Some(parent):
+                current = parent
+            case Nothing:
+                break
+    value = state(parent)?
+    if value.default == "":
+        return Err(fail("no toolchain selected; run plenty-manager install VERSION, then plenty-manager default VERSION"))
+    Ok((version(value.default)?, "default"))
+
+def exists(name: &Path) -> Result[bool, Error]:
+    match fs.symlink_metadata(name):
+        case Ok(info):
+            if not info.is_dir():
+                return Err(fail("installation is not a directory"))
+            Ok(True)
+        case Err(IoError.System(2i32)):
+            Ok(False)
+        case Err(error):
+            Err(error)
+
+def installed(base: &Path, value: &strview) -> Result[Path, Error]:
+    directory = installation(base, value)?
+    if not exists(&directory)?:
+        return Err(fail(f"toolchain {value} is not installed; run plenty-manager install {value}"?))
+    record = text_path(&directory.join(&leaf("artifact.json")?)?)?
+    artifact = json.load[Artifact](record.as_bytes(), &json.codec_options())?
+    if artifact.version != value or artifact.host != host:
+        return Err(fail("installed artifact receipt does not match its release identity"))
+    Ok(directory)
+
+def dispatch(base: &Path, value: str, tool: &strview, arguments: &list[list[u8]], start: i64) -> Result[(), Error]:
+    if tool != "plenty" and tool != "plentyc":
+        return Err(fail("run accepts only plenty or plentyc"))
+    # Shared leases outlive exec through an explicitly inherited descriptor.
+    # Removal acquires the same permanent lockfile exclusively.
+    lease_path = base.join(&leaf(&f"locks/{value}-{host}"?)?)?
+    lease = locks.acquire_now(&lease_path, locks.Mode.Shared)?
+    directory = installed(base, &value)?
+    executable = directory.join(&leaf(&f"payload/plenty-{value}-{host}/bin/{tool}"?)?)?
+    mut command = process.command_bytes(executable.as_bytes())?
+    for i in range(start, len(arguments)):
+        command.arg_bytes(&arguments[i])?
+    command.env("PLENTY_TOOLCHAIN", &value)?
+    drop(lease.inherit_into(&mut command)?)
+    command.exec()?
+    Err(fail("exec unexpectedly returned"))
+
+# The repository and TLS authenticate the release. Only GitHub's release asset
+# CDN redirects are followed, with certificate/hostname verification on each hop.
+def download_url(value: &strview) -> Result[bool, Error]:
+    address = urls.parse(value, 16384)?
+    if address.scheme != "https" or address.userinfo.is_some() or address.fragment.is_some():
+        return Ok(False)
+    if address.port.is_some() and address.port != Some(443):
+        return Ok(False)
+    if address.host == Some("github.com"):
+        return Ok(address.path.startswith(&f"/{release_source.repository}/releases/download/"?))
+    Ok(address.host == Some("release-assets.githubusercontent.com") or address.host == Some("objects.githubusercontent.com"))
+
+def fetch(url: &strview, limit: i64) -> Result[Bytes, Error]:
+    if release_source.fixture_transport:
+        identity = encoding.hex_text(&crypto.sha256(url.as_bytes())?)?
+        return read_path(&leaf(&f"{release_source.fixture_directory}/{identity}"?)?, limit)
+    api = f"https://api.github.com/repos/{release_source.repository}/releases"?
+    assets = f"https://github.com/{release_source.repository}/releases/download/"?
+    if not url.startswith(&f"{api}/"?) and not url.startswith(&f"{api}?"?) and not url.startswith(&assets):
+        return Err(fail("download must originate from the configured GitHub repository"))
+    mut config = client.config()?
+    config.redirects = 0
+    config.retries = 0
+    config.limits.max_body = NonNegative.try_from(limit)?
+    session = https.system_client(config)?
+    cancel = sync.CancellationToken()?
+    deadline = time.deadline_after(&time.monotonic_now(), &time.seconds(300u32))?
+    mut address = buffers.to_text(url.as_bytes())?
+    for hop in range(6):
+        mut request = client.request("GET", &address)?
+        request.headers.append(http.Header("User-Agent", "plenty-manager/0.1"))?
+        request.headers.append(http.Header("Accept", "application/vnd.github+json"))?
+        request.headers.append(http.Header("X-GitHub-Api-Version", "2022-11-28"))?
+        result = session.fetch(request, &deadline, &cancel)?
+        if result.status == 301 or result.status == 302 or result.status == 303 or result.status == 307 or result.status == 308:
+            if not url.startswith(&assets) or hop == 5:
+                return Err(fail("unexpected GitHub API redirect or too many asset redirects"))
+            field = http.find(&result.head.headers, "location").ok_or(fail("missing release redirect location"))?
+            target = result.head.headers[field].value
+            if not download_url(&target)?:
+                return Err(fail("release redirect must use HTTPS on a GitHub asset host"))
+            address = target
+            continue
+        if result.status != 200:
+            return Err(fail(f"GitHub release request returned HTTP {result.status}"?))
+        if result.body.len() > limit:
+            return Err(fail("release response exceeds size limit"))
+        return Ok(result.body)
+    Err(fail("too many release redirects"))
+
+def release_options() -> json.CodecOptions:
+    mut options = json.codec_options()
+    options.limits.max_input = 16777216
+    # GitHub's API has many unrelated fields and may add more. Used fields
+    # remain mandatory and typed; project pins and local records stay strict.
+    options.unknown_fields = serial.UnknownFields.Ignore
+    options
+
+def releases(requested: &strview) -> Result[list[Release], Error]:
+    endpoint = f"https://api.github.com/repos/{release_source.repository}/releases"?
+    mut result: list[Release] = []?
+    if requested != "":
+        data = fetch(&f"{endpoint}/tags/v{requested}"?, max_metadata)?
+        release = json.load[Release](&data, &release_options())?
+        if release.tag_name != f"v{requested}"? or release.draft or release.prerelease:
+            return Err(fail("requested version is not a published stable release"))
+        result.append(release)?
+        return Ok(result)
+    # Do not rely on publication order or GitHub's latest marker: update picks
+    # the highest stable semantic version that has this host's complete pair.
+    for page in range(1, 11):
+        data = fetch(&f"{endpoint}?per_page=100&page={page}"?, max_metadata)?
+        batch = json.load[list[Release]](&data, &release_options())?
+        count = len(batch)
+        for release in batch:
+            result.append(release)?
+        if count < 100:
+            return Ok(result)
+    Err(fail("GitHub release listing exceeds 1000 releases"))
+
+def release_version(release: &Release) -> Result[str, Error]:
+    if release.draft or release.prerelease or not release.tag_name.startswith("v"):
+        return Ok("")
+    candidate = release.tag_name[1:]?
+    Ok(candidate if exact(&candidate) else "")
+
+def asset_pair(release: &Release, selected: &strview) -> Result[bool, Error]:
+    name = f"plenty-{selected}-{host}.tar.gz"?
+    checksum = f"{name}.sha256"?
+    mut archives = 0
+    mut checksums = 0
+    for asset in &release.assets:
+        if asset.name == name:
+            archives += 1
+        elif asset.name == checksum:
+            checksums += 1
+    if archives > 1 or checksums > 1:
+        return Err(fail("duplicate GitHub release asset"))
+    Ok(archives == 1 and checksums == 1)
+
+def artifact(release: &Release, selected: str) -> Result[Artifact, Error]:
+    name = f"plenty-{selected}-{host}.tar.gz"?
+    prefix = f"https://github.com/{release_source.repository}/releases/download/v{selected}/"?
+    mut size = 0
+    for asset in &release.assets:
+        if asset.name == name or asset.name == f"{name}.sha256"?:
+            if asset.browser_download_url != f"{prefix}{asset.name}"?:
+                return Err(fail("release asset does not belong to the configured GitHub repository/tag"))
+            if asset.size < 1 or asset.size > max_archive:
+                return Err(fail("invalid release asset size"))
+            if asset.name == name:
+                size = asset.size
+            elif asset.size > 4096:
+                return Err(fail("release checksum file exceeds size limit"))
+    content = fetch(&f"{prefix}{name}.sha256"?, 4096)?
+    checksum = content.to_text()?.strip()?
+    expected_suffix = f"  {name}"?
+    if checksum.byte_len() != 64 + expected_suffix.byte_len() or not checksum.endswith(&expected_suffix):
+        return Err(fail("invalid release checksum file"))
+    digest = checksum[:64]?
+    if encoding.hex_from_text(&digest)?.len() != 32:
+        return Err(fail("invalid release SHA-256 digest"))
+    Ok(Artifact(selected, host, f"{prefix}{name}"?, size, digest))
+
+def newer(left: &strview, right: &strview) -> Result[bool, Error]:
+    if left == "":
+        return Ok(False)
+    if right == "":
+        return Ok(True)
+    l = left.split(".")?
+    r = right.split(".")?
+    for index in range(3):
+        a = i64.parse(&l[index])?
+        b = i64.parse(&r[index])?
+        if a != b:
+            return Ok(a > b)
+    Ok(False)
+
+def validate_gzip(file: io.FileStream) -> Result[(), Error]:
+    mut reader = compress.decompressor(compress.Format.Gzip, file, 1073741824)?
+    mut buffer = buffers.with_capacity(16384)?
+    buffer.resize(16384, 0u8)?
+    while reader.read(&mut buffer, 0, 16384)? != 0:
+        pass
+    Ok(())
+
+def validate_archive(file: io.FileStream, expected: &strview) -> Result[(), Error]:
+    inflater = compress.decompressor(compress.Format.Gzip, file, 1073741824)?
+    mut reader = archive.tar_reader(inflater)?
+    mut seen: set[str] = set()?
+    mut required: set[str] = set()?
+    while True:
+        match reader.next()?:
+            case Nothing:
+                break
+            case Some(entry):
+                raw_name = entry.name.to_text()?
+                name = if entry.kind == archive.EntryKind.Directory and raw_name.endswith("/"):
+                    raw_name[:-1]?
+                else:
+                    raw_name
+                if name in seen:
+                    return Err(fail("duplicate archive entry"))
+                if len(seen) >= 50000:
+                    return Err(fail("too many archive entries"))
+                seen.add(name)?
+                # Every path is checked by confined extraction as well. This
+                # stricter first pass enforces one exact release layout.
+                parts = name.split("/")?
+                if len(parts) == 0 or parts[0] != expected:
+                    return Err(fail("unexpected release archive root"))
+                for part in &parts:
+                    if part == "" or part == "." or part == "..":
+                        return Err(fail("unsafe archive path"))
+                match entry.kind:
+                    case archive.EntryKind.File:
+                        if name == f"{expected}/bin/plenty"? or name == f"{expected}/bin/plentyc"? or name == f"{expected}/bin/libplenty_dataframe_v1.so"? or name == f"{expected}/bin/libplenty_linalg_v1.so"?:
+                            if entry.size == 0:
+                                return Err(fail("empty required release file"))
+                            required.add(name)?
+                    case archive.EntryKind.Directory:
+                        pass
+                    case _:
+                        return Err(fail("release archives must not contain links or special files"))
+    if len(required) != 4:
+        return Err(fail("release archive lacks compilers or matching Linux engines"))
+    Ok(())
+
+def install(base: &Path, artifact: &Artifact) -> Result[(), Error]:
+    if artifact.host != host:
+        return Err(fail("unsupported manager host"))
+    lock_name = base.join(&leaf(&f"locks/{artifact.version}-{host}"?)?)?
+    lease = locks.acquire_now(&lock_name, locks.Mode.Exclusive)?
+    identity = f"{artifact.version}-{host}"?
+    tools_path = base.join(&leaf("toolchains")?)?
+    tools = fs.root(&tools_path)?
+    receipt = json.dump(artifact, &json.limits())?
+    destination = tools_path.join(&leaf(&identity)?)?
+    if exists(&destination)?:
+        prior = text_path(&destination.join(&leaf("artifact.json")?)?)?
+        if prior != receipt.to_text()?:
+            return Err(fail("conflicting content for an existing release identity"))
+        return Ok(())
+    content = fetch(&artifact.url, artifact.size)?
+    if content.len() != artifact.size or encoding.hex_text(&crypto.sha256(&content)?)? != artifact.sha256:
+        return Err(fail("release archive size or SHA-256 mismatch"))
+    mut stage = fs.temporary_dir(&tools, &leaf(".install-")?, 16)?
+    mut download = fs.temporary_file(stage.root())?
+    io.write_all(&mut download.stream, &content)?
+    drop(content)
+    root_name = f"plenty-{artifact.version}-{host}"?
+    download.publish(&leaf("download")?)?
+    download.close()?
+    validate_gzip(stage.root().read_file(&leaf("download")?)?)?
+    validate_archive(stage.root().read_file(&leaf("download")?)?, &root_name)?
+    inflater = compress.decompressor(compress.Format.Gzip, stage.root().read_file(&leaf("download")?)?, 1073741824)?
+    mut reader = archive.tar_reader(inflater)?
+    mut policy = archive.policy()
+    policy.max_entries = 50000
+    policy.max_total_size = 1073741824
+    policy.max_entry_size = 536870912
+    policy.max_ratio = 1000
+    cancel = sync.CancellationToken()?
+    drop(archive.extract_tar(&mut reader, stage.root(), &leaf("payload")?, &policy, &cancel)?)
+    payload = stage.root().open_dir(&leaf("payload")?)?
+    tree = payload.open_dir(&leaf(&root_name)?)?
+    bin = tree.open_dir(&leaf("bin")?)?
+    for compiler in ["plenty", "plentyc"]?:
+        executable = bin.read_file(&leaf(&compiler)?)?
+        fs.set_file_unix_mode(&executable, 0o755u32)?
+    mut metadata = stage.root().create_file(&leaf("artifact.json")?)?
+    io.write_all(&mut metadata, &receipt)?
+    metadata.sync()?
+    metadata.close()?
+    stage.root().remove_file(&leaf("download")?)?
+    tools.move(stage.name(), &leaf(&identity)?)?
+    stage.keep()
+    drop(lease)
+    Ok(())
+
+def initialize(base: &Path) -> Result[Root, Error]:
+    parent = fs.root(base)?
+    drop(parent.create_dirs(&leaf("locks")?)?)
+    drop(parent.create_dirs(&leaf("toolchains")?)?)
+    Ok(parent)
+
+def setup(base: &Path, parent: &Root) -> Result[(), Error]:
+    bin = parent.create_dirs(&leaf("bin")?)?
+    mut source = io.open_path(&leaf("/proc/self/exe")?, "r")?
+    mut output = fs.temporary_file(&bin)?
+    copied = read(&mut source, 134217728)?
+    io.write_all(&mut output.stream, &copied)?
+    drop(copied)
+    fs.set_file_unix_mode(&output.stream, 0o755u32)?
+    output.stream.sync()?
+    output.publish(&leaf("plenty-manager")?)?
+    output.close()?
+    for tool in ["plenty", "plentyc"]?:
+        fs.symlink(&leaf("plenty-manager")?, &base.join(&leaf(&f"bin/{tool}"?)?)?)?
+    print("Add this directory to PATH:", base.join(&leaf("bin")?)?.to_string()?)?
+    print("Shell startup files have not been edited. Then install and explicitly select a default.")?
+    Ok(())
+
+def execute(arguments: &list[list[u8]]) -> Result[(), Error]:
+    base = home()?
+    parent = initialize(&base)?
+    invoked = path.from_bytes(copy(arguments[0])?)
+    name = invoked.file_name()?.ok_or(fail("missing executable name"))?.to_text()?
+    if name == "plenty" or name == "plentyc":
+        value, source = selected(&parent)?
+        drop(source)
+        return dispatch(&base, value, name, arguments, 1)
+    if len(arguments) < 2:
+        return Err(fail("usage: plenty-manager install VERSION | list | default VERSION | show | run VERSION -- TOOL ... | remove VERSION | update"))
+    command = decode_utf8(arguments[1])?
+    if command == "--version":
+        if len(arguments) != 2:
+            return Err(fail("--version takes no arguments"))
+        print("plenty-manager 0.1.0", host, "built with", release_source.build_compiler)?
+        return Ok(())
+    if command == "setup":
+        if len(arguments) != 2:
+            return Err(fail("setup takes no arguments"))
+        return setup(&base, &parent)
+    if command == "run":
+        if len(arguments) < 5 or decode_utf8(arguments[3])? != "--":
+            return Err(fail("usage: plenty-manager run VERSION -- plenty|plentyc [ARGS...]"))
+        value = version(decode_utf8(arguments[2])?)?
+        return dispatch(&base, value, decode_utf8(arguments[4])?, arguments, 5)
+    if command == "show":
+        if len(arguments) != 2:
+            return Err(fail("show takes no arguments"))
+        value, source = selected(&parent)?
+        directory = installation(&base, &value)?
+        executable = directory.join(&leaf(&f"payload/plenty-{value}-{host}/bin/plenty"?)?)?
+        print("version:", value, "source:", source, "executable:", executable.to_string()?, "installed:", exists(&directory)?)?
+        return Ok(())
+    if command == "list":
+        if len(arguments) != 2:
+            return Err(fail("list takes no arguments"))
+        value = state(&parent)?
+        tools = parent.open_dir(&leaf("toolchains")?)?
+        mut names = tools.names()?
+        mut entries: list[str] = []?
+        while True:
+            match names.next()?:
+                case Nothing:
+                    break
+                case Some(entry):
+                    name_text = entry.to_text()?
+                    if not name_text.startswith("."):
+                        entries.append(name_text)?
+        entries.sort()
+        for entry in &entries:
+            print(*entry)?
+        print("default:", value.default)?
+        return Ok(())
+    mutation_cancel = sync.CancellationToken()?
+    mutation_deadline = time.deadline_after(&time.monotonic_now(), &time.seconds(30u32))?
+    mutation = locks.acquire_before(&base.join(&leaf("mutation.lock")?)?, locks.Mode.Exclusive, &mutation_deadline, &mutation_cancel)?
+    mut value = state(&parent)?
+    if command == "default" or command == "remove":
+        if len(arguments) != 3:
+            return Err(fail("default/remove require one exact version"))
+        target = version(decode_utf8(arguments[2])?)?
+        lease = locks.acquire_now(&base.join(&leaf(&f"locks/{target}-{host}"?)?)?, locks.Mode.Exclusive)?
+        drop(installed(&base, &target)?)
+        if command == "default":
+            value.default = target
+            save(&parent, &mut value)?
+        else:
+            if value.default == target:
+                return Err(fail("select another default before removing this toolchain"))
+            print("warning: project pins cannot be enumerated; pinned projects may need reinstallation")?
+            cancel = sync.CancellationToken()?
+            tools = parent.open_dir(&leaf("toolchains")?)?
+            fs.remove_tree(&tools, &leaf(&f"{target}-{host}"?)?, 100000, 64, &cancel)?
+        drop(lease)
+    elif command == "recover":
+        if len(arguments) != 2:
+            return Err(fail("recover takes no arguments"))
+        tools = parent.open_dir(&leaf("toolchains")?)?
+        mut names = tools.names()?
+        cancel = sync.CancellationToken()?
+        while True:
+            match names.next()?:
+                case Nothing:
+                    break
+                case Some(name):
+                    if name.to_text()?.startswith(".install-"):
+                        fs.remove_tree(&tools, &name, 100000, 64, &cancel)?
+        print("abandoned installation stages removed")?
+    elif command == "install" or command == "update":
+        if (command == "install" and len(arguments) != 3) or (command == "update" and len(arguments) != 2):
+            return Err(fail("usage: install VERSION | update"))
+        requested = version(decode_utf8(arguments[2])?)? if command == "install" else ""
+        available = releases(&requested)?
+        mut chosen: Option[i64] = Nothing
+        mut newest = ""
+        for index in range(len(available)):
+            release = &available[index]
+            candidate = release_version(release)?
+            if candidate != "" and asset_pair(release, &candidate)?:
+                if command == "install":
+                    if candidate == requested:
+                        chosen = Some(index)
+                        newest = candidate
+                elif newer(&candidate, &newest)?:
+                    newest = candidate
+                    chosen = Some(index)
+        index = chosen.ok_or(fail("no matching stable release for this host"))?
+        selected_artifact = artifact(&available[index], newest)?
+        artifact = &selected_artifact
+        if command == "update" and newer(&value.default, &artifact.version)?:
+            return Err(fail("update refuses to downgrade the current default"))
+        install(&base, artifact)?
+        if command == "update":
+            value.default = artifact.version
+            save(&parent, &mut value)?
+        print("installed:", artifact.version)?
+    else:
+        return Err(fail("unknown plenty-manager command"))
+    drop(mutation)
+    Ok(())
+
+def main() -> Result[(), Error]:
+    arguments = args_bytes()?
+    execute(&arguments)

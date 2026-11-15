@@ -1,0 +1,193 @@
+# Plenty toolchain manager
+
+A native manager written in Plenty, with offline compiler proxies, exact project
+pins, side-by-side installations, GitHub Releases downloads and confined installation.
+Linux x86_64 GNU is the initial implementation target. This local repository has
+no remote and publishes nothing.
+
+Compiler versions come directly from **`cjrh/plenty` GitHub Releases**. The
+repository identity and verified system TLS authenticate downloads; no separate
+catalog, signing key or metadata publication service is required.
+
+The compiler prerequisite `Command.exec` is merged in local Plenty. Releasing
+manager binaries still requires a published compiler release containing it. This repository is a local
+implementation, with no remote or binary publication.
+
+## Build and qualification
+
+Use a compiler containing the separately reviewed process-replacement prerequisite
+(local Plenty issue #988). This development prototype uses unreleased compiler
+source; it does not yet meet the proposal's published bootstrap-compiler gate.
+
+```sh
+python3 scripts/build.py --compiler /absolute/path/to/plenty --out target/native
+PLENTY_MANAGER_COMPILER=/absolute/path/to/plenty python3 -B -m unittest discover -s tests -v
+```
+
+The tests use only Python's standard library. Neither Python, Rust, Cargo nor a
+Plenty compiler is needed to run the native manager. The build
+receipt records exact compiler/manager SHA-256 identities and compiler version.
+Only native Linux x86_64 GNU builds are admitted. ARM, macOS and Windows manager
+binaries remain unqualified even though compiler release archives exist there.
+
+## Setup and commands
+
+Run the downloaded native `plenty-manager setup`. It copies itself into its
+private per-user `bin` directory, creates `plenty` and `plentyc` symlink proxies,
+and prints the directory to add to PATH. It never edits shell startup files.
+Setup refuses existing names rather than implementing implicit self-update;
+manual binary replacement remains the recovery/update route for the manager.
+
+```
+plenty-manager install X.Y.Z
+plenty-manager list
+plenty-manager default X.Y.Z
+plenty-manager show
+plenty-manager run X.Y.Z -- plenty build
+plenty-manager remove X.Y.Z
+plenty-manager update
+plenty-manager recover
+```
+
+Install preserves the default, including an absent default. Update selects the
+highest stable exact version admitted for the host, installs it, then atomically
+changes the default. It refuses to downgrade an existing default. Remove rejects
+the current default and installations with active shared execution leases. It
+warns that project pins cannot be enumerated. Recover removes abandoned private
+installation stages under the same exclusive mutation lock used by installation.
+Lockfiles are permanent names; kernel flock release handles process death without
+stale-lock guesses or deleting another process's lockfile.
+
+A project commits:
+
+```toml
+[toolchain]
+version = "0.8.30"
+```
+
+in `plenty-toolchain.toml`. The example is a selection illustration, not a claim
+about the versions available in any particular release listing. Selection is
+explicit `run`, then `PLENTY_TOOLCHAIN`, nearest pin from cwd upward, then default.
+Unknown fields, malformed TOML, missing versions, ranges/channels and leading
+zeros fail. Each numeric version part is capped at nine decimal digits. Invalid
+higher-priority selections never fall through. Discovery does not follow source
+filenames, dependency pins or `--manifest-path`. `package.plenty-version` retains
+its minimum-compatibility meaning.
+
+Dispatch, show, list, default and remove do not read release metadata or use networking.
+No invocation silently installs anything. Missing selections print the exact
+install command. Run accepts only `plenty` and `plentyc`, uses the absolute
+installation path, preserves cwd/environment/native argument bytes and streams,
+and replaces its own process. PID, signals and status pass directly through.
+`PLENTY_TOOLCHAIN` is set in that environment so nested proxies retain selection.
+
+## Storage and recovery
+
+`PLENTY_MANAGER_HOME` overrides the manager directory (must be absolute and
+nonempty). Otherwise use the XDG data directory, falling back to
+`~/.local/share/plenty-manager`. Directory creation restricts the manager directory
+to mode 0700; native-byte paths and Unicode work on the admitted host.
+
+```
+bin/plenty-manager, bin/plenty, bin/plentyc
+mutation.lock
+locks/VERSION-HOST
+toolchains/VERSION-HOST/artifact.json
+toolchains/VERSION-HOST/payload/plenty-VERSION-HOST/bin/...
+state-SEQUENCE
+```
+
+Compiler archives include their matching dataframe/linalg engines and notices;
+this implementation requires both Linux engines and does not share engines
+between releases. System linkers, SDKs and libc development packages remain the
+user's responsibility. Ordinary extracted archives remain independently usable
+by putting their `bin` on PATH; the manager does not alter that workflow.
+
+State records are immutable JSON files, synced before atomic no-replace
+publication. Readers select the highest sequence, so failed writes and interrupted
+updates retain a complete prior default. A global mutation lock serializes
+installation/update/default/removal/recovery, waiting up to 30 seconds. Installed
+releases additionally use permanent per-identity lease locks; explicit descriptor
+inheritance retains a shared lease through compiler execution and nested children.
+Removal needs the exclusive lease. Tools launched through the proxies or `run` retain that lease; directly executing an internal managed compiler path bypasses this cooperation protocol and is unsupported. Manual archive installations remain separate from managed internal paths.
+
+The journal is bounded to 10,000 manager-home entries. Before reaching that bound,
+stop all manager/proxy processes, retain the highest valid `state-N` file, and
+archive older state files outside the manager home. Retain the latest state because it carries the current default. Automatic compaction,
+manager self-update, development toolchains and moving channels are deferred.
+These bounds and state retention are implementation limits, not a second backlog.
+
+On interruption, `.install-*` staging directories remain private and are never
+listed or selected. `recover` removes them only while holding the mutation lock.
+Missing selected compilers and corrupt state/identity receipts fail visibly rather than triggering a fallback. Dispatch does not rehash installed files on each call; the private manager home is trusted local state.
+Authentication/installation failures leave an existing default unchanged.
+Atomicity covers process interruption; power-loss durability across directory
+entry persistence is not claimed.
+
+## GitHub Releases downloads
+
+The compiled repository is `cjrh/plenty`, matching the compiler repository's
+release workflow. There is no runtime repository/mirror override. `install X.Y.Z`
+reads that repository's `vX.Y.Z` release through GitHub's HTTPS API. `update`
+reads up to ten pages of 100 releases and selects the highest exact stable version
+with both assets for this host; it ignores drafts, prereleases and unrelated tags.
+It fails clearly if the complete listing exceeds that bound. Used API fields are
+mandatory and typed; additional GitHub fields are accepted for compatibility.
+
+The existing release workflow supplies:
+
+```
+plenty-X.Y.Z-x86_64-unknown-linux-gnu.tar.gz
+plenty-X.Y.Z-x86_64-unknown-linux-gnu.tar.gz.sha256
+```
+
+Both asset names and browser-download URLs must match the selected repository,
+tag and host. The checksum file must identify that exact archive. SHA-256 and the
+API's archive size detect inconsistent/truncated downloads; authentication comes
+from GitHub HTTPS and the configured repository. Exact installs may select older
+stable versions intentionally; update refuses to downgrade the current default.
+There are no catalog signatures, trust roots, expiry checks or replay counters.
+
+Every network hop uses system certificate and hostname verification. API redirects
+are rejected. Asset redirects are followed at most five times, only over HTTPS
+to the same repository's GitHub release path or GitHub's
+`release-assets.githubusercontent.com`/`objects.githubusercontent.com` hosts.
+No credentials are sent; HTTP downgrades, userinfo, fragments and nonstandard
+ports are rejected. The default build enables these downloads directly.
+
+Tests compile a separate build that maps the same canonical URLs to local fixture
+responses. Runtime CLI/environment settings cannot enable fixture transport.
+`build.py` records the selected repository and exact compiler/manager identities.
+
+Each API response is bounded to 16 MiB, checksum files to 4 KiB, archives to 512 MiB, inflated content to 1 GiB,
+entries to 50,000 and individual extracted files to 512 MiB. Downloads currently
+use an owning bounded buffer before hashing and staging, so peak memory includes
+the complete compressed archive. Gzip integrity is checked completely; archive
+paths/layout are preflighted separately; confined extraction then rejects escaping
+paths, links, special files and conflicting entries. No downloaded compiler or
+hook executes during verification. Duplicate entries and unexpected release roots
+are refused. A private stage containing payload and artifact receipt is published
+atomically into the installation namespace, refusing identity conflicts.
+
+## Validation scope
+
+The suite uses real native manager executables and GitHub-shaped local release fixtures. It
+exercises multiple releases/projects, precedence, strict pins, native argv bytes,
+Unicode paths, nested/offline selection, status, active leases, explicit updates,
+corruption, release filtering/pagination, repository and redirect policy, hostile
+extraction and recovery.
+Native setup/install/dispatch run with an empty PATH to demonstrate that runtime
+installation needs no language/compiler/build tools. Fixture compilers are simple
+local scripts; this does not qualify real published compiler archives or minimum
+glibc compatibility. A live HTTPS check installed the official `cjrh/plenty` v0.8.30 Linux archive,
+including matching engines, verified its checksum and ran the selected compiler.
+Minimum-host packaging (including runtime/Rust third-party notices),
+disk-exhaustion injection and physical interruption stress remain release
+qualification gates. The compiler prerequisite separately tests
+PID preservation, terminating signals, byte arguments/environment, failed exec and
+descriptor restoration.
+
+## Acknowledgements
+
+- [Rustup's toolchain-selection model](https://rust-lang.github.io/rustup/overrides.html) informed the interface; no Rustup
+  code ships. Implementation uses Plenty's existing checked standard library.

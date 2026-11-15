@@ -1,0 +1,6 @@
+# Official compiler release repository; authenticated by system TLS.
+pub const repository: str = "cjrh/plenty"
+# Only tests compile a separate build with local fixture transport.
+pub const fixture_transport: bool = False
+pub const fixture_directory: str = ""
+pub const build_compiler: str = "unreleased Command.exec prerequisite"
