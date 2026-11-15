@@ -14,7 +14,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 COMPILER = os.environ['PLENTY_MANAGER_COMPILER']
 HOST = 'x86_64-unknown-linux-gnu'
-REPOSITORY = 'cjrh/plenty'
+REPOSITORY = 'plentylang/plenty'
 API = f'https://api.github.com/repos/{REPOSITORY}/releases'
 DOWNLOAD = f'https://github.com/{REPOSITORY}/releases/download'
 
@@ -306,10 +306,10 @@ class Manager(unittest.TestCase):
         source = self.source/'main.plenty'
         original = source.read_text()
         source.write_text(original[:original.index('def main() ->')] + r'''def main() -> Result[(), Error]:
-    for target in ["https://release-assets.githubusercontent.com/file?token=abc", "https://github.com/cjrh/plenty/releases/download/v1.0.0/file", "https://objects.githubusercontent.com/file"]?:
+    for target in ["https://release-assets.githubusercontent.com/file?token=abc", "https://github.com/plentylang/plenty/releases/download/v1.0.0/file", "https://objects.githubusercontent.com/file"]?:
         if not download_url(&target)?:
             return Err(fail("valid asset redirect rejected"))
-    for target in ["http://release-assets.githubusercontent.com/file", "https://evil.example/file", "https://github.com.evil.example/file", "https://github.com/other/repo/releases/download/v1.0.0/file", "https://user@github.com/file", "https://github.com:444/file", "https://github.com/file#fragment"]?:
+    for target in ["http://release-assets.githubusercontent.com/file", "https://evil.example/file", "https://github.com.evil.example/file", "https://github.com/other/repo/releases/download/v1.0.0/file", "https://github.com/cjrh/plenty/releases/download/v1.0.0/file", "https://user@github.com/file", "https://github.com:444/file", "https://github.com/file#fragment"]?:
         if download_url(&target)?:
             return Err(fail("invalid asset redirect accepted"))
     Ok(())

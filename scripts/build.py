@@ -31,7 +31,7 @@ def main():
         subprocess.run([compiler, '--compile', source/'main.plenty', '-o', output], check=True)
         metadata = dict(compiler=report, compiler_sha256=hashlib.sha256(compiler.read_bytes()).hexdigest(),
                         manager_sha256=hashlib.sha256(output.read_bytes()).hexdigest(),
-                        release_repository='cjrh/plenty', host='x86_64-unknown-linux-gnu')
+                        release_repository='plentylang/plenty', host='x86_64-unknown-linux-gnu')
         (args.out/'build.json').write_text(json.dumps(metadata, indent=2)+'\n')
 
 
