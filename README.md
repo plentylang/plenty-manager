@@ -5,7 +5,7 @@ pins, side-by-side installations, GitHub Releases downloads and confined install
 Linux x86_64 GNU is the initial implementation target. This local repository has
 no remote and publishes nothing.
 
-Compiler versions come directly from **`cjrh/plenty` GitHub Releases**. The
+Compiler versions come directly from **`plentylang/plenty` GitHub Releases**. The
 repository identity and verified system TLS authenticate downloads; no separate
 catalog, signing key or metadata publication service is required.
 
@@ -126,8 +126,11 @@ entry persistence is not claimed.
 
 ## GitHub Releases downloads
 
-The compiled repository is `cjrh/plenty`, matching the compiler repository's
-release workflow. There is no runtime repository/mirror override. `install X.Y.Z`
+The compiled repository is `plentylang/plenty`, matching the compiler repository's
+release workflow. There is no runtime repository/mirror override.
+Rebuild managers compiled for the former `cjrh/plenty` location: their strict
+repository checks reject release URLs returned for `plentylang/plenty`. Existing
+installed toolchains remain usable offline. `install X.Y.Z`
 reads that repository's `vX.Y.Z` release through GitHub's HTTPS API. `update`
 reads up to ten pages of 100 releases and selects the highest exact stable version
 with both assets for this host; it ignores drafts, prereleases and unrelated tags.
@@ -179,7 +182,7 @@ extraction and recovery.
 Native setup/install/dispatch run with an empty PATH to demonstrate that runtime
 installation needs no language/compiler/build tools. Fixture compilers are simple
 local scripts; this does not qualify real published compiler archives or minimum
-glibc compatibility. A live HTTPS check installed the official `cjrh/plenty` v0.8.30 Linux archive,
+glibc compatibility. A live HTTPS check before the repository transfer installed the official `cjrh/plenty` v0.8.30 Linux archive,
 including matching engines, verified its checksum and ran the selected compiler.
 Minimum-host packaging (including runtime/Rust third-party notices),
 disk-exhaustion injection and physical interruption stress remain release
