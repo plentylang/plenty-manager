@@ -3,17 +3,31 @@
 set -eu
 install_manager() (
     set -eu
-    if [ "$(uname -s)/$(uname -m)" != Linux/x86_64 ]; then
-        echo 'plenty-manager requires x86_64 Linux with glibc 2.28 or newer' >&2
+    os=$(uname -s)
+    arch=$(uname -m)
+    if [ "$os/$arch" = Darwin/x86_64 ] && [ "$(sysctl -in sysctl.proc_translated 2>/dev/null)" = 1 ]; then
+        arch=arm64
+    fi
+    case "$os/$arch" in
+        Linux/x86_64) host=x86_64-unknown-linux-gnu; digest='@LINUX_SHA256@' ;;
+        Darwin/arm64) host=aarch64-apple-darwin; digest='@MAC_SHA256@' ;;
+        *) echo "No plenty-manager release for $os/$arch" >&2; exit 1 ;;
+    esac
+    if [ -z "$digest" ]; then
+        echo "This manager release has no archive for $host" >&2
         exit 1
     fi
     dir=$(mktemp -d)
     trap 'rm -rf "$dir"' EXIT
-    name=plenty-manager-@VERSION@-x86_64-unknown-linux-gnu
+    name=plenty-manager-@VERSION@-$host
     cd "$dir"
     curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL \
         "https://github.com/plentylang/plenty-manager/releases/download/v@VERSION@/$name.tar.gz" -o archive.tar.gz
-    echo '@SHA256@  archive.tar.gz' | sha256sum -c -
+    if [ "$os" = Darwin ]; then
+        printf '%s  archive.tar.gz\n' "$digest" | shasum -a 256 -c -
+    else
+        printf '%s  archive.tar.gz\n' "$digest" | sha256sum -c -
+    fi
     tar -xzf archive.tar.gz
     "./$name/plenty-manager" setup
 )

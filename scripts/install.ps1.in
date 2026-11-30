@@ -1,0 +1,21 @@
+& {
+    $ErrorActionPreference = 'Stop'
+    if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne 'X64' -or $env:OS -ne 'Windows_NT') {
+        throw 'This plenty-manager release requires x64 Windows'
+    }
+    $name = 'plenty-manager-@VERSION@-x86_64-pc-windows-msvc'
+    $dir = Join-Path ([System.IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    try {
+        $archive = Join-Path $dir "$name.zip"
+        Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/plentylang/plenty-manager/releases/download/v@VERSION@/$name.zip" -OutFile $archive
+        if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne '@SHA256@') {
+            throw 'Downloaded manager archive failed SHA-256 verification'
+        }
+        Expand-Archive -LiteralPath $archive -DestinationPath $dir
+        & (Join-Path $dir "$name/plenty-manager.exe") setup
+        if ($LASTEXITCODE -ne 0) { throw "plenty-manager setup exited with $LASTEXITCODE" }
+    } finally {
+        Remove-Item -LiteralPath $dir -Recurse -Force
+    }
+}

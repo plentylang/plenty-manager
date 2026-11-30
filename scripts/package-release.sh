@@ -29,8 +29,7 @@ mkdir -p "$out"
 out=$(realpath "$out")
 tar -C "$stage" -czf "$out/$name.tar.gz" "$name"
 (cd "$out" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
-hash=$(sha256sum "$out/$name.tar.gz" | cut -d' ' -f1)
-sed -e "s/@VERSION@/$version/g" -e "s/@SHA256@/$hash/g" scripts/install.sh.in > "$out/install.sh"
+"$python" scripts/render-installers.py "$version" "$out"
 
 # Exercise the public installer against these exact bytes before publication.
 mkdir "$stage/transport"
