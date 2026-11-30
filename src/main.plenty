@@ -110,13 +110,10 @@ def leaf(value: &strview) -> Result[Path, Error]:
     Ok(path.from_text(value)?)
 
 def read[R: io.Reader](source: &mut R, limit: i64) -> Result[Bytes, Error]:
-    print("setup trace: mut result = buffers.empty")?
     mut result = buffers.empty()?
     mut buffer = buffers.with_capacity(16384)?
     buffer.resize(16384, 0u8)?
     while True:
-        if result.len() == 0:
-            print("setup trace: first read")?
         count = source.read(&mut buffer, 0, 16384)?
         if count == 0:
             return Ok(result)
@@ -201,11 +198,9 @@ def state(parent: &Root) -> Result[State, Error]:
     Ok(value)
 
 def write_staged(file: &mut io.FileStream, contents: &[u8], executable: bool) -> Result[(), Error]:
-    print("setup trace: io.write_all")?
     io.write_all(file, contents)?
     if executable and host != "x86_64-pc-windows-msvc":
         fs.set_file_unix_mode(file, 0o755u32)?
-    print("setup trace: file.sync")?
     file.sync()?
     Ok(())
 
@@ -220,7 +215,6 @@ def publish_bytes(parent: &Root, name: &Path, contents: &[u8], executable: bool)
     if host == "aarch64-apple-darwin" or host == "x86_64-pc-windows-msvc":
         exists = 183i32 if host == "x86_64-pc-windows-msvc" else 17i32
         for _ in range(16):
-            print("setup trace: token = secrets.token_hex")?
             token = secrets.token_hex(16).map_error(fs.FsError.Entropy)?
             staging = leaf(&f".publish-{token}"?)?
             file = match parent.create_file(&staging):
@@ -232,14 +226,12 @@ def publish_bytes(parent: &Root, name: &Path, contents: &[u8], executable: bool)
                     return Err(IoError.System(code))
                 case Err(error):
                     return Err(error)
-            print("setup trace: match finish_named_stage")?
             match finish_named_stage(file, contents, executable):
                 case Err(error):
                     parent.remove_file(&staging)?
                     return Err(error)
                 case Ok(_):
                     pass
-            print("setup trace: match parent.move")?
             match parent.move(&staging, name):
                 case Ok(_):
                     return Ok(())
@@ -597,7 +589,6 @@ def install_windows_executable(bin: &Root, name: &Path, contents: &[u8]) -> Resu
     Ok(())
 
 def setup(base: &Path, parent: &Root, invoked: &Path) -> Result[(), Error]:
-    print("setup trace: bin = parent.create_dirs")?
     bin = parent.create_dirs(&leaf("bin")?)?
     # The installer invokes the binary by path inside its private download directory.
     source_path = if host == "x86_64-pc-windows-msvc":
@@ -610,14 +601,10 @@ def setup(base: &Path, parent: &Root, invoked: &Path) -> Result[(), Error]:
         invoked.copy()?
     else:
         leaf("/proc/self/exe")?
-    print("setup trace: mut source = io.open_path")?
     mut source = io.open_path(&source_path, "r")?
-    print("setup trace: copied = read")?
     copied = read(&mut source, 134217728)?
     if host == "x86_64-pc-windows-msvc":
-        print("setup trace: for name in [plenty.exe")?
         for name in ["plenty.exe", "plentyc.exe", "plenty-manager.exe"]?:
-            print("setup trace: install_windows_executable")?
             install_windows_executable(&bin, &leaf(name)?, &copied)?
         print("Add this directory to PATH:", f"{base.to_text()?}\\bin"?)?
         return Ok(())
