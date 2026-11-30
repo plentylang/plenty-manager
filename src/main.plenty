@@ -15,6 +15,7 @@ import std.io as io
 import std.json as json
 import std.path as path
 import std.process as process
+import std.secrets as secrets
 import std.serial as serial
 import std.sync as sync
 import std.time as time
@@ -186,14 +187,56 @@ def state(parent: &Root) -> Result[State, Error]:
         drop(version(value.default)?)
     Ok(value)
 
+def write_staged(file: &mut io.FileStream, contents: &[u8], executable: bool) -> Result[(), Error]:
+    io.write_all(file, contents)?
+    if executable:
+        fs.set_file_unix_mode(file, 0o755u32)?
+    file.sync()?
+    Ok(())
+
+def finish_named_stage(file: io.FileStream, contents: &[u8], executable: bool) -> Result[(), Error]:
+    mut output = file
+    write_staged(&mut output, contents, executable)?
+    output.close()?
+    Ok(())
+
+# Each parent is a private manager directory. Readers only open final names.
+def publish_bytes(parent: &Root, name: &Path, contents: &[u8], executable: bool) -> Result[(), Error]:
+    if host == "aarch64-apple-darwin":
+        for _ in range(16):
+            token = secrets.token_hex(16).map_error(fs.FsError.Entropy)?
+            staging = leaf(&f".publish-{token}"?)?
+            file = match parent.create_file(&staging):
+                case Ok(opened):
+                    opened
+                case Err(IoError.System(17i32)):
+                    continue
+                case Err(error):
+                    return Err(error)
+            match finish_named_stage(file, contents, executable):
+                case Err(error):
+                    parent.remove_file(&staging)?
+                    return Err(error)
+                case Ok(_):
+                    pass
+            match parent.move(&staging, name):
+                case Ok(_):
+                    return Ok(())
+                case Err(error):
+                    parent.remove_file(&staging)?
+                    return Err(error)
+        return Err(fs.FsError.Collisions)
+    mut file = fs.temporary_file(parent)?
+    write_staged(&mut file.stream, contents, executable)?
+    file.publish(name)?
+    file.close()?
+    Ok(())
+
 def save(parent: &Root, value: &mut State) -> Result[(), Error]:
     value.sequence += 1
     data = json.dump(value, &json.limits())?
-    mut file = fs.temporary_file(parent)?
-    io.write_all(&mut file.stream, &data)?
-    file.stream.sync()?
-    file.publish(&leaf(&f"state-{value.sequence}"?)?)?
-    Ok(())
+    publish_bytes(parent, &leaf(&f"state-{value.sequence}"?)?, &data, False)
+
 
 def installation(base: &Path, selected: &strview) -> Result[Path, Error]:
     Ok(base.join(&leaf(&f"toolchains/{selected}-{host}"?)?)?)
@@ -473,12 +516,11 @@ def install(base: &Path, artifact: &Artifact) -> Result[(), Error]:
     if content.len() != artifact.size or encoding.hex_text(&crypto.sha256(&content)?)? != artifact.sha256:
         return Err(fail("release archive size or SHA-256 mismatch"))
     mut stage = fs.temporary_dir(&tools, &leaf(".install-")?, 16)?
-    mut download = fs.temporary_file(stage.root())?
-    io.write_all(&mut download.stream, &content)?
+    mut download = stage.root().create_file(&leaf("download")?)?
+    io.write_all(&mut download, &content)?
     drop(content)
-    root_name = f"plenty-{artifact.version}-{host}"?
-    download.publish(&leaf("download")?)?
     download.close()?
+    root_name = f"plenty-{artifact.version}-{host}"?
     validate_gzip(stage.root().read_file(&leaf("download")?)?)?
     validate_archive(stage.root().read_file(&leaf("download")?)?, &root_name)?
     inflater = compress.decompressor(compress.Format.Gzip, stage.root().read_file(&leaf("download")?)?, 1073741824)?
@@ -522,14 +564,9 @@ def setup(base: &Path, parent: &Root, invoked: &Path) -> Result[(), Error]:
     else:
         leaf("/proc/self/exe")?
     mut source = io.open_path(&source_path, "r")?
-    mut output = fs.temporary_file(&bin)?
     copied = read(&mut source, 134217728)?
-    io.write_all(&mut output.stream, &copied)?
+    publish_bytes(&bin, &leaf("plenty-manager")?, &copied, True)?
     drop(copied)
-    fs.set_file_unix_mode(&output.stream, 0o755u32)?
-    output.stream.sync()?
-    output.publish(&leaf("plenty-manager")?)?
-    output.close()?
     for tool in ["plenty", "plentyc"]?:
         fs.symlink(&leaf("plenty-manager")?, &base.join(&leaf(&f"bin/{tool}"?)?)?)?
     print("Add this directory to PATH:", base.join(&leaf("bin")?)?.to_string()?)?

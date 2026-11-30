@@ -2,7 +2,7 @@ name: Apple Silicon manager compatibility
 on:
   workflow_dispatch:
   push:
-    branches: ['macos/compatibility-check']
+    branches: ['macos/compatibility-check', 'manager/darwin-private-publication']
 permissions:
   contents: read
 jobs:
@@ -13,21 +13,15 @@ jobs:
       BOOTSTRAP: plenty-0.9.3-aarch64-apple-darwin
     steps:
       - uses: actions/checkout@v4
-      # Both reviewed compiler branches are already available to this runner.
-      # Verify the combined tree against local compiler main at df9e23166.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: plentylang/plenty
-          ref: a35e1cfbf518167542dc7cd39c930299be911462
-          fetch-depth: 0
+          ref: 0fc91491a5cd760452099657496fd23bd26db427
           persist-credentials: false
           path: compiler-src
-      - name: Build compiler with both reviewed Darwin fixes
+      - name: Build compiler with Darwin manager filesystem and dispatch support
         working-directory: compiler-src
-        run: |
-          git -c user.name=qualification -c user.email=qualification@localhost merge --no-edit 3b1a779059ceb62409433508d883e40ba315d6de
-          test "$(git rev-parse 'HEAD^{tree}')" = 11083322c47a5fe476c35a4ce918ec23431de2b4
-          cargo build --locked --bin plenty
+        run: cargo build --locked --bin plenty
       - name: Verify Apple Silicon bootstrap compiler
         id: bootstrap
         env:
@@ -40,8 +34,35 @@ jobs:
           tar -xzf "$BOOTSTRAP.tar.gz"
           "$RUNNER_TEMP/$BOOTSTRAP/bin/plenty" --version
       - name: Build native manager
+        id: manager
         run: python3 scripts/build.py --probe-macos --compiler compiler-src/target/debug/plenty --out target/probe
+      - name: Exercise the generated installer in a fresh manager home
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("plenty.toml","rb"))["package"]["version"])')
+          name="plenty-manager-$version-aarch64-apple-darwin"
+          scratch=$(mktemp -d)
+          mkdir -p "$scratch/$name" "$scratch/dist" "$scratch/transport"
+          cp target/probe/plenty-manager "$scratch/$name/"
+          tar -C "$scratch" -czf "$scratch/dist/$name.tar.gz" "$name"
+          python3 scripts/render-installers.py "$version" "$scratch/dist"
+          cat > "$scratch/transport/curl" <<'SH'
+          #!/bin/sh
+          set -eu
+          while [ "$#" -gt 3 ]; do shift; done
+          test "$1" = "$EXPECTED_URL"
+          test "$2" = -o
+          cp "$MANAGER_ARCHIVE" "$3"
+          SH
+          chmod +x "$scratch/transport/curl"
+          export EXPECTED_URL="https://github.com/plentylang/plenty-manager/releases/download/v$version/$name.tar.gz"
+          export MANAGER_ARCHIVE="$scratch/dist/$name.tar.gz"
+          export PLENTY_MANAGER_HOME="$scratch/manager home"
+          PATH="$scratch/transport:$PATH" sh "$scratch/dist/install.sh"
+          cmp target/probe/plenty-manager "$PLENTY_MANAGER_HOME/bin/plenty-manager"
+          test "$(readlink "$PLENTY_MANAGER_HOME/bin/plenty")" = plenty-manager
+          test "$(readlink "$PLENTY_MANAGER_HOME/bin/plentyc")" = plenty-manager
       - name: Exercise setup, update and dispatch
+        if: ${{ !cancelled() && steps.manager.outcome == 'success' }}
         run: python3 scripts/probe-manager.py target/probe/plenty-manager "$RUNNER_TEMP/$BOOTSTRAP"
       - name: Isolate rooted publication and lock inheritance failures
         if: ${{ !cancelled() && steps.bootstrap.outcome == 'success' }}
