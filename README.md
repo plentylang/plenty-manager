@@ -2,22 +2,28 @@
 
 A native manager written in Plenty, with offline compiler proxies, exact project
 pins, side-by-side installations, GitHub Releases downloads and confined installation.
-Linux x86_64 GNU is the initial implementation target. This local repository has
-no remote and publishes nothing.
+The initial release target is x86_64 GNU/Linux with glibc 2.28 or newer.
 
 Compiler versions come directly from **`plentylang/plenty` GitHub Releases**. The
 repository identity and verified system TLS authenticate downloads; no separate
 catalog, signing key or metadata publication service is required.
 
-The compiler prerequisite `Command.exec` is merged in local Plenty. Releasing
-manager binaries still requires a published compiler release containing it. This repository is a local
-implementation, with no remote or binary publication.
+## Release installation
+
+For a published release, the Unix bootstrap command is:
+
+```sh
+curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://github.com/plentylang/plenty-manager/releases/latest/download/install.sh | sh
+```
+
+The installer downloads the archive for its own manager version, verifies its
+embedded SHA-256, and runs setup. Add the printed directory to PATH, then run
+`plenty-manager update` to install and select the stable compiler.
 
 ## Build and qualification
 
-Use a compiler containing the separately reviewed process-replacement prerequisite
-(local Plenty issue #988). This development prototype uses unreleased compiler
-source; it does not yet meet the proposal's published bootstrap-compiler gate.
+Release builds use the published Plenty 0.9.3 Linux compiler. Its archive digest
+is pinned in `scripts/package-release.sh`. For a development build:
 
 ```sh
 python3 scripts/build.py --compiler /absolute/path/to/plenty --out target/native
@@ -29,6 +35,15 @@ Plenty compiler is needed to run the native manager. The build
 receipt records exact compiler/manager SHA-256 identities and compiler version.
 Only native Linux x86_64 GNU builds are admitted. ARM, macOS and Windows manager
 binaries remain unqualified even though compiler release archives exist there.
+
+## Publishing a release
+
+Set the manager version in `plenty.toml`, review the change, and tag the approved
+commit with the matching `vMAJOR.MINOR.PATCH`. The release workflow downloads
+the compiler, verifies its pinned digest, tests and packages on glibc 2.28, and
+publishes the manager archive, checksum and version-specific bootstrap script.
+A manual run on a branch builds downloadable test artifacts. Published tags and
+assets should be treated as immutable.
 
 ## Setup and commands
 
@@ -184,9 +199,8 @@ installation needs no language/compiler/build tools. Fixture compilers are simpl
 local scripts; this does not qualify real published compiler archives or minimum
 glibc compatibility. A live HTTPS check before the repository transfer installed the official `cjrh/plenty` v0.8.30 Linux archive,
 including matching engines, verified its checksum and ran the selected compiler.
-Minimum-host packaging (including runtime/Rust third-party notices),
-disk-exhaustion injection and physical interruption stress remain release
-qualification gates. The compiler prerequisite separately tests
+Release archives include the bootstrap compiler’s runtime and Rust notices.
+Disk-exhaustion injection and physical interruption stress remain untested. The compiler prerequisite separately tests
 PID preservation, terminating signals, byte arguments/environment, failed exec and
 descriptor restoration.
 

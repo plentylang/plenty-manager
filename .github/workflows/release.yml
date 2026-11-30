@@ -1,0 +1,50 @@
+name: Release manager
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download pinned bootstrap compiler
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download v0.9.3 -R plentylang/plenty -p plenty-0.9.3-x86_64-unknown-linux-gnu.tar.gz -D bootstrap
+      - name: Build, qualify and package on glibc 2.28
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if [[ "$GITHUB_REF_TYPE" != tag ]]; then
+            tag="v$(python3 -c 'import tomllib; print(tomllib.load(open("plenty.toml","rb"))["package"]["version"])')"
+          fi
+          mkdir dist
+          docker run --rm --network none \
+            -v "$PWD:/repo:ro" -v "$PWD/dist:/out" -w /repo \
+            quay.io/pypa/manylinux_2_28_x86_64@sha256:1e7b8460ad8fb3fb0fbe1cd818845159ac896b4fd17452d56e892c291f3b97a8 \
+            bash scripts/package-release.sh "$tag" /repo/bootstrap /out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manager-release
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: manager-release
+          path: dist
+      - name: Publish verified tag and assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Plenty Manager $GITHUB_REF_NAME" --notes "Native manager for x86_64 GNU/Linux with glibc 2.28 or newer." dist/*
