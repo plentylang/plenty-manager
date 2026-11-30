@@ -20,16 +20,6 @@ jobs:
           ref: 45cc1ac283df3d9e93fe55c781e3e3da3f1d6498
           persist-credentials: false
           path: compiler-src
-      - name: Trace binary file handles in qualification runtime
-        shell: python
-        run: |
-          from pathlib import Path
-          p = Path("compiler-src/plenty-runtime/src/files.rs")
-          s = p.read_text()
-          s = s.replace("Ok(pointer as u128)", 'eprintln!("OPEN {:p}", pointer); Ok(pointer as u128)', 1)
-          s = s.replace("let count = file.read(target)?;", 'eprintln!("READ {:p} buffer {:p} size {}", pointer, target.as_ptr(), target.len()); let count = file.read(target)?; eprintln!("READ done {}", count);')
-          s = s.replace("let count = if owner.pipe {", 'eprintln!("WRITE {:p} source {:p} size {}", pointer, source.as_ptr(), source.len()); let count = if owner.pipe {')
-          p.write_text(s)
       - name: Build pinned Windows compiler
         id: compiler
         working-directory: compiler-src
@@ -78,9 +68,6 @@ jobs:
           Push-Location $scratch.FullName
           try { & $exe } finally { Pop-Location }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Check minimal Windows file calls
-        if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
-        run: python tests/windows/diagnose-file-calls.py compiler-src/target/debug/plenty.exe
       - name: Verify and extract Windows x64 bootstrap compiler
         id: bootstrap
         if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}

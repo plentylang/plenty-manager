@@ -118,13 +118,11 @@ def read[R: io.Reader](source: &mut R, limit: i64) -> Result[Bytes, Error]:
         if result.len() == 0:
             print("setup trace: first read")?
         count = source.read(&mut buffer, 0, 16384)?
-        print("read count", count)?
         if count == 0:
             return Ok(result)
         if count > limit - result.len():
             return Err(fail("input exceeds configured size limit"))
         result.extend(&buffer[:count])?
-        print("extended")?
 
 def read_path(name: &Path, limit: i64) -> Result[Bytes, Error]:
     mut file = io.open_path(name, "r")?

@@ -8,11 +8,8 @@ def main() -> Result[(), IoError | AllocError | io.StreamError | io.Partial | se
     print("open UTF-8 path")?
     filename = path.from_text("probe 🪟.txt")?
     mut file = io.open_path(&filename, "x+")?
-    print("opened x+")?
     io.write_all(&mut file, b"setup")?
-    print("wrote data")?
     file.close()?
-    print("closed x+")?
     if io.open_path(&filename, "x").is_ok():
         return Err(IoError.InvalidInput)
     print("append and reopen")?
