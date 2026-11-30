@@ -579,11 +579,21 @@ def setup(base: &Path, parent: &Root, invoked: &Path) -> Result[(), Error]:
     print("Shell startup files have not been edited. Then install and explicitly select a default.")?
     Ok(())
 
+def command_name(invoked: &Path) -> Result[str, Error]:
+    name = invoked.file_name()?.ok_or(fail("missing executable name"))?.to_text()?
+    if const target.os == "windows":
+        folded = name.lower()?
+        if folded == "plenty.exe" or folded == "plenty":
+            return Ok("plenty")
+        if folded == "plentyc.exe" or folded == "plentyc":
+            return Ok("plentyc")
+    Ok(name)
+
 def execute(arguments: &list[list[u8]]) -> Result[(), Error]:
     base = home()?
     parent = initialize(&base)?
     invoked = path.from_bytes(copy(arguments[0])?)
-    name = invoked.file_name()?.ok_or(fail("missing executable name"))?.to_text()?
+    name = command_name(&invoked)?
     if name == "plenty" or name == "plentyc":
         value, source = selected(&parent)?
         drop(source)
