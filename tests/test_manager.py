@@ -150,6 +150,25 @@ class Manager(unittest.TestCase):
         self.run_manager('list')
         self.run_manager('run', '0.1.0', '--', 'plenty', '--version')
 
+    def test_dispatch_rejects_linked_receipt_and_installation(self):
+        self.run_manager('install', '0.1.0')
+        install = self.home / 'toolchains' / f'0.1.0-{HOST}'
+        receipt = install / 'artifact.json'
+        outside = Path(self.temp.name) / 'valid-receipt.json'
+        receipt.rename(outside)
+        receipt.symlink_to(outside)
+        args = ('run', '0.1.0', '--', 'plenty', '--version')
+        self.run_manager(*args, success=False)
+        receipt.unlink()
+        outside.rename(receipt)
+        moved = Path(self.temp.name) / 'real-install'
+        install.rename(moved)
+        install.symlink_to(moved, target_is_directory=True)
+        self.run_manager(*args, success=False)
+        install.unlink()
+        install.touch()
+        self.run_manager(*args, success=False)
+
     def test_strict_pins_invalid_override_missing_installation(self):
         self.install_both()
         project = Path(self.temp.name) / 'project'
