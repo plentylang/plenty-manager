@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: plentylang/plenty
-          ref: 89583f95f8ca2c3c3e038b47191437155d1ab2ee
+          ref: 24c6e80481ad80be35ed974244b8f2d261bd761a
           persist-credentials: false
           path: compiler-src
       - name: Build compiler with Darwin filesystem, proxy and network support
