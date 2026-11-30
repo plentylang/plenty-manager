@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: plentylang/plenty
-          ref: 11de7ba2de4aeb22b5d18774e323927996910fe5
+          ref: 185ecd97d78715dcf617e8991354be5f4c6f9ace
           persist-credentials: false
           path: compiler-src
       - name: Build pinned Windows compiler
@@ -29,7 +29,7 @@ jobs:
           & ./compiler-src/target/debug/plenty.exe --compile tests/windows/environment.plenty -o $probe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -c "import os,subprocess,sys; e=dict(os.environ,PLENTY_TEST_MANAGER_HOME=r'C:\Users\Plenty 🪟\manager home',PLENTY_TEST_EMPTY=''); e.pop('PLENTY_TEST_ABSENT',None); subprocess.run([sys.argv[1]],env=e,check=True)" $probe
-      - name: Check Windows drive and share roots
+      - name: Check Windows drive and share roots, filenames and parents
         if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
         run: |
           $probe = Join-Path $env:RUNNER_TEMP 'manager path probe.exe'
@@ -75,6 +75,9 @@ jobs:
         id: manager
         if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
         run: python scripts/build.py --probe-windows --compiler compiler-src/target/debug/plenty.exe --out target/probe
+      - name: Verify the manager version and both Windows proxy names
+        if: ${{ !cancelled() && steps.manager.outcome == 'success' }}
+        run: python tests/windows/check-command-names.py target/probe/plenty-manager.exe
       - name: Exercise the generated PowerShell installer
         if: ${{ !cancelled() && steps.manager.outcome == 'success' }}
         run: ./tests/qualify-windows-installer.ps1 -Manager target/probe/plenty-manager.exe
