@@ -2,13 +2,15 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 
 
 def main(manager, bootstrap):
-    compiler = bootstrap / 'bin' / 'plenty'
+    suffix = '.exe' if os.name == 'nt' else ''
+    compiler = bootstrap / 'bin' / ('plenty' + suffix)
     reference = subprocess.check_output([compiler, '--version'], text=True).strip()
     _, version, target = reference.split()
     host = target.strip('()')
@@ -34,9 +36,9 @@ def main(manager, bootstrap):
         if setup and update:
             sample = root / 'hello.plenty'
             sample.write_text('def main() -> Result[(), IoError]:\n    print("manager ok")?\n    Ok(())\n')
-            program = root / 'hello'
+            program = root / ('hello' + suffix)
             if check('compile through installed proxy', home,
-                     [home / 'bin/plenty', '--compile', sample, '-o', program]):
+                     [home / 'bin' / ('plenty' + suffix), '--compile', sample, '-o', program]):
                 check('execute compiled program', home, [program], 'manager ok')
 
         # Supply a known-good compiler independently of setup and download. Use
@@ -45,7 +47,10 @@ def main(manager, bootstrap):
         installation = home / 'toolchains' / f'{version}-{host}'
         payload = installation / 'payload'
         payload.mkdir(parents=True)
-        (payload / bootstrap.name).symlink_to(bootstrap, target_is_directory=True)
+        if os.name == 'nt':
+            shutil.copytree(bootstrap, payload / bootstrap.name)
+        else:
+            (payload / bootstrap.name).symlink_to(bootstrap, target_is_directory=True)
         (installation / 'artifact.json').write_text(json.dumps(dict(
             version=version, host=host, url='', size=0, sha256='')))
         check('explicit dispatch to published compiler', home,
