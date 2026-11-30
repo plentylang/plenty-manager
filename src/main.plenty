@@ -130,6 +130,16 @@ def read_receipt(directory: &Root) -> Result[str, Error]:
     data = read(&mut file, max_small)?
     Ok(data.to_text()?)
 
+def default_home() -> Result[Path, Error]:
+    if const target.os == "windows":
+        base = env.get("LOCALAPPDATA")?.ok_or(fail("LOCALAPPDATA is unset; set PLENTY_MANAGER_HOME"))?
+        if len(base) == 0:
+            return Err(fail("LOCALAPPDATA is empty; set PLENTY_MANAGER_HOME"))
+        return leaf(&f"{base}\\plenty-manager"?)
+    else:
+        base = dirs.data_dir()?.ok_or(fail("HOME is unset; set PLENTY_MANAGER_HOME"))?
+        return Ok(base.join(&leaf("plenty-manager")?)?)
+
 def home() -> Result[Path, Error]:
     key = encode_utf8("PLENTY_MANAGER_HOME")?
     selected = match env.get_bytes(&key)?:
@@ -138,8 +148,7 @@ def home() -> Result[Path, Error]:
                 return Err(fail("PLENTY_MANAGER_HOME must not be empty"))
             path.from_bytes(value)
         case Nothing:
-            base = dirs.data_dir()?.ok_or(fail("HOME is unset; set PLENTY_MANAGER_HOME"))?
-            base.join(&leaf("plenty-manager")?)?
+            default_home()?
     if not selected.is_absolute():
         return Err(fail("manager home must be absolute"))
     fs.create_dirs(&selected)?
@@ -190,7 +199,7 @@ def state(parent: &Root) -> Result[State, Error]:
 
 def write_staged(file: &mut io.FileStream, contents: &[u8], executable: bool) -> Result[(), Error]:
     io.write_all(file, contents)?
-    if executable:
+    if executable and host != "x86_64-pc-windows-msvc":
         fs.set_file_unix_mode(file, 0o755u32)?
     file.sync()?
     Ok(())
@@ -203,15 +212,18 @@ def finish_named_stage(file: io.FileStream, contents: &[u8], executable: bool) -
 
 # Each parent is a private manager directory. Readers only open final names.
 def publish_bytes(parent: &Root, name: &Path, contents: &[u8], executable: bool) -> Result[(), Error]:
-    if host == "aarch64-apple-darwin":
+    if host == "aarch64-apple-darwin" or host == "x86_64-pc-windows-msvc":
+        exists = 183i32 if host == "x86_64-pc-windows-msvc" else 17i32
         for _ in range(16):
             token = secrets.token_hex(16).map_error(fs.FsError.Entropy)?
             staging = leaf(&f".publish-{token}"?)?
             file = match parent.create_file(&staging):
                 case Ok(opened):
                     opened
-                case Err(IoError.System(17i32)):
-                    continue
+                case Err(IoError.System(code)):
+                    if code == exists:
+                        continue
+                    return Err(IoError.System(code))
                 case Err(error):
                     return Err(error)
             match finish_named_stage(file, contents, executable):
@@ -560,10 +572,30 @@ def initialize(base: &Path) -> Result[Root, Error]:
     drop(parent.create_dirs(&leaf("toolchains")?)?)
     Ok(parent)
 
+# An interrupted install can leave earlier executable names in place. Only
+# accept an existing file when it is the same authenticated manager binary.
+def install_windows_executable(bin: &Root, name: &Path, contents: &[u8]) -> Result[(), Error]:
+    match publish_bytes(bin, name, contents, True):
+        case Ok(_):
+            return Ok(())
+        case Err(IoError.System(183i32)):
+            pass
+        case Err(error):
+            return Err(error)
+    mut existing = bin.read_file(name)?
+    saved = read(&mut existing, 134217728)?
+    if &saved[:] != contents:
+        return Err(fail("an installed executable differs from the downloaded manager"))
+    Ok(())
+
 def setup(base: &Path, parent: &Root, invoked: &Path) -> Result[(), Error]:
     bin = parent.create_dirs(&leaf("bin")?)?
     # The installer invokes the binary by path inside its private download directory.
-    source_path = if host == "aarch64-apple-darwin":
+    source_path = if host == "x86_64-pc-windows-msvc":
+        if not invoked.is_absolute():
+            return Err(fail("run setup using the downloaded manager's full path"))
+        invoked.copy()?
+    elif host == "aarch64-apple-darwin":
         if 47u8 not in invoked.as_bytes():
             return Err(fail("run setup using the downloaded manager's full path"))
         invoked.copy()?
@@ -571,6 +603,11 @@ def setup(base: &Path, parent: &Root, invoked: &Path) -> Result[(), Error]:
         leaf("/proc/self/exe")?
     mut source = io.open_path(&source_path, "r")?
     copied = read(&mut source, 134217728)?
+    if host == "x86_64-pc-windows-msvc":
+        for name in ["plenty.exe", "plentyc.exe", "plenty-manager.exe"]?:
+            install_windows_executable(&bin, &leaf(name)?, &copied)?
+        print("Add this directory to PATH:", f"{base.to_text()?}\\bin"?)?
+        return Ok(())
     publish_bytes(&bin, &leaf("plenty-manager")?, &copied, True)?
     drop(copied)
     for tool in ["plenty", "plentyc"]?:

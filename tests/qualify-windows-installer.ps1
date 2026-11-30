@@ -42,12 +42,32 @@ try {
     & $installer
     $bin = Join-Path $env:PLENTY_MANAGER_HOME 'bin'
     $installed = Join-Path $bin 'plenty-manager.exe'
-    if ((Get-FileHash -LiteralPath $managerPath).Hash -ne (Get-FileHash -LiteralPath $installed).Hash) {
-        throw 'Installed manager differs from the packaged executable'
+    $digest = (Get-FileHash -LiteralPath $managerPath).Hash
+    foreach ($tool in 'plenty-manager.exe', 'plenty.exe', 'plentyc.exe') {
+        if ((Get-FileHash -LiteralPath (Join-Path $bin $tool)).Hash -ne $digest) {
+            throw "Installed $tool differs from the packaged executable"
+        }
     }
-    foreach ($tool in 'plenty.exe', 'plentyc.exe') {
-        if (!(Test-Path -LiteralPath (Join-Path $bin $tool) -PathType Leaf)) { throw "Missing $tool proxy" }
+    & $installed --version
+    if ($LASTEXITCODE -ne 0) { throw 'Installed manager could not start' }
+
+    # Resume a partial install, accepting identical executables already present.
+    Remove-Item -LiteralPath (Join-Path $bin 'plentyc.exe')
+    & $installer
+    if ((Get-FileHash -LiteralPath (Join-Path $bin 'plentyc.exe')).Hash -ne $digest) {
+        throw 'Retry did not restore the missing proxy'
     }
+    $other = Join-Path $bin 'plenty.exe'
+    [IO.File]::WriteAllText($other, 'keep this file')
+    & $managerPath setup
+    if ($LASTEXITCODE -eq 0 -or [IO.File]::ReadAllText($other) -ne 'keep this file') {
+        throw 'Setup accepted or replaced a conflicting executable'
+    }
+    if (@(Get-ChildItem -LiteralPath $bin -Force -Filter '.publish-*').Count -ne 0) {
+        throw 'Setup left staged files behind'
+    }
+    # PowerShell returns the last native exit code to the Actions wrapper.
+    $global:LASTEXITCODE = 0
 } finally {
     $env:PLENTY_MANAGER_HOME = $originalHome
     if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
