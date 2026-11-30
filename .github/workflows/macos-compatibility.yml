@@ -1,0 +1,57 @@
+name: Apple Silicon manager compatibility
+on:
+  workflow_dispatch:
+  push:
+    branches: ['macos/compatibility-check']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      BOOTSTRAP: plenty-0.9.3-aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+      # Both reviewed compiler branches are already available to this runner.
+      # Verify the combined tree against local compiler main at df9e23166.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: plentylang/plenty
+          ref: a35e1cfbf518167542dc7cd39c930299be911462
+          fetch-depth: 0
+          persist-credentials: false
+          path: compiler-src
+      - name: Build compiler with both reviewed Darwin fixes
+        working-directory: compiler-src
+        run: |
+          git -c user.name=qualification -c user.email=qualification@localhost merge --no-edit 3b1a779059ceb62409433508d883e40ba315d6de
+          test "$(git rev-parse 'HEAD^{tree}')" = 11083322c47a5fe476c35a4ce918ec23431de2b4
+          cargo build --locked --bin plenty
+      - name: Verify Apple Silicon bootstrap compiler
+        id: bootstrap
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(uname -sm)" = 'Darwin arm64'
+          cd "$RUNNER_TEMP"
+          gh release download v0.9.3 -R plentylang/plenty -p "$BOOTSTRAP.tar.gz"
+          echo "fb7d67f33683ec8b0dba5a67f1ed99212394a7a5dafc7bea72078dd2ac30c22c  $BOOTSTRAP.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$BOOTSTRAP.tar.gz"
+          "$RUNNER_TEMP/$BOOTSTRAP/bin/plenty" --version
+      - name: Build native manager
+        run: python3 scripts/build.py --probe-macos --compiler compiler-src/target/debug/plenty --out target/probe
+      - name: Exercise setup, update and dispatch
+        run: python3 scripts/probe-manager.py target/probe/plenty-manager "$RUNNER_TEMP/$BOOTSTRAP"
+      - name: Isolate rooted publication and lock inheritance failures
+        if: ${{ !cancelled() && steps.bootstrap.outcome == 'success' }}
+        run: |
+          probe_dir=$(mktemp -d)
+          cd "$probe_dir"
+          status=0
+          for source in "$GITHUB_WORKSPACE"/tests/compatibility/*.plenty; do
+            echo "::group::$(basename "$source")"
+            "$GITHUB_WORKSPACE/compiler-src/target/debug/plenty" --compile "$source" -o "$probe_dir/test" && "$probe_dir/test" || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"

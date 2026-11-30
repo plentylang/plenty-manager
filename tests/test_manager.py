@@ -13,7 +13,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPILER = os.environ['PLENTY_MANAGER_COMPILER']
-HOST = 'x86_64-unknown-linux-gnu'
+# A Linux compiler can exercise the Darwin package policy with local tar fixtures.
+HOST = os.environ.get('PLENTY_MANAGER_FIXTURE_HOST', 'x86_64-unknown-linux-gnu')
 REPOSITORY = 'plentylang/plenty'
 API = f'https://api.github.com/repos/{REPOSITORY}/releases'
 DOWNLOAD = f'https://github.com/{REPOSITORY}/releases/download'
@@ -29,6 +30,7 @@ class Manager(unittest.TestCase):
         cls.fixtures = cls.base / 'responses'
         cls.fixtures.mkdir()
         (cls.source / 'release_source.plenty').write_text(
+            f'pub const host: str = "{HOST}"\n'
             'pub const fixture_transport: bool = True\n'
             f'pub const fixture_directory: str = {json.dumps(str(cls.fixtures), ensure_ascii=False)}\n'
             f'pub const repository: str = "{REPOSITORY}"\n'
@@ -57,9 +59,10 @@ class Manager(unittest.TestCase):
                     '--raw) shift; printf "%s" "$1";;\n'
                     '--exit) exit 43;;\n'
                     f'*) printf "compiler {version} %s\\n" "$PLENTY_TOOLCHAIN";;\nesac\n').encode()
+            engines = (['libplenty_dataframe_v1.dylib'] if HOST == 'aarch64-apple-darwin'
+                       else ['libplenty_dataframe_v1.so', 'libplenty_linalg_v1.so'])
             for name, content in [('bin/plenty', data), ('bin/plentyc', data),
-                                  ('bin/libplenty_dataframe_v1.so', b'fixture'),
-                                  ('bin/libplenty_linalg_v1.so', b'fixture')]:
+                                  *((f'bin/{engine}', b'fixture') for engine in engines)]:
                 info = tarfile.TarInfo(f'{root}/{name}')
                 info.size = len(content)
                 info.mode = 0o755
