@@ -1,0 +1,44 @@
+import std.bytes as buffers
+import std.fs as fs
+import std.io as io
+import std.path as path
+import std.secrets as secrets
+
+def main() -> Result[(), IoError | AllocError | io.StreamError | io.Partial | secrets.SecretsError]:
+    print("open UTF-8 path")?
+    filename = path.from_text("probe 🪟.txt")?
+    mut file = io.open_path(&filename, "x+")?
+    io.write_all(&mut file, b"setup")?
+    file.close()?
+    if io.open_path(&filename, "x").is_ok():
+        return Err(IoError.InvalidInput)
+    print("append and reopen")?
+    mut appended = io.open_path(&filename, "a+")?
+    if appended.seek(io.SeekFrom.Current(0))? != 5:
+        return Err(IoError.InvalidInput)
+    io.write_all(&mut appended, b"!")?
+    appended.close()?
+    mut source = io.open_path(&filename, "r")?
+    print("read binary buffer")?
+    mut buffer = buffers.with_capacity(16384)?
+    buffer.resize(16384, 0u8)?
+    if source.read(&mut buffer, 0, 16384)? != 6:
+        return Err(IoError.InvalidInput)
+    source.close()?
+    print("generate staging name")?
+    stage = path.from_text(&secrets.token_hex(16)?)?
+    root = fs.root(&path.from_text(".")?)?
+    mut output = root.create_file(&stage)?
+    print("write and sync staged file")?
+    io.write_all(&mut output, &buffer[:6])?
+    output.sync()?
+    output.close()?
+    print("publish and verify")?
+    final = path.from_text("published")?
+    root.move(&stage, &final)?
+    mut saved = root.read_file(&final)?
+    if saved.read(&mut buffer, 0, 16384)? != 6 or &buffer[:6] != &b"setup!"[:]:
+        return Err(IoError.InvalidInput)
+    saved.close()?
+    root.remove_file(&final)?
+    Ok(())

@@ -10,6 +10,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 90
     env:
+      RUST_BACKTRACE: '1'
       BOOTSTRAP: plenty-0.9.3-x86_64-pc-windows-msvc
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -57,6 +58,16 @@ jobs:
           } finally {
             Remove-Item -LiteralPath $work -Recurse -Force
           }
+      - name: Exercise Windows setup file operations
+        if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
+        run: |
+          $scratch = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString()))
+          $exe = Join-Path $scratch.FullName 'file probe.exe'
+          & ./compiler-src/target/debug/plenty.exe --compile tests/windows/setup-files.plenty -o $exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location $scratch.FullName
+          try { & $exe } finally { Pop-Location }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify and extract Windows x64 bootstrap compiler
         id: bootstrap
         if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
