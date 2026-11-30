@@ -61,7 +61,15 @@ The Windows workflow builds the compiler revision pinned in
 read Unicode, empty and missing environment variables. The PowerShell check
 packages the manager as a versioned ZIP, verifies that the generated installer
 rejects a corrupt download, then installs the intact archive in a temporary
-home and checks for `plenty-manager.exe`, `plenty.exe` and `plentyc.exe`.
+home and verifies all three installed executable hashes. It also checks a
+partial-install retry and preservation of a conflicting file.
+
+The Windows qualification build produces `plenty-manager-init.exe` alongside
+`plenty-manager.exe`. Launching the init executable without arguments runs setup.
+It installs `plenty-manager.exe`, `plenty.exe` and `plentyc.exe` in
+`%LOCALAPPDATA%\plenty-manager\bin` and prints the directory to add to PATH.
+An absolute `PLENTY_MANAGER_HOME` overrides the install location. These
+executables are qualification outputs pending a Windows release.
 
 To run the checks on x64 Windows, build the pinned compiler with
 `cargo build --locked --bin plenty` and extract the published Windows x64

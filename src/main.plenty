@@ -620,6 +620,8 @@ def command_name(invoked: &Path) -> Result[str, Error]:
     name = invoked.file_name()?.ok_or(fail("missing executable name"))?.to_text()?
     if const target.os == "windows":
         folded = name.lower()?
+        if folded == "plenty-manager-init.exe":
+            return Ok("plenty-manager-init.exe")
         if folded == "plenty.exe" or folded == "plenty":
             return Ok("plenty")
         if folded == "plentyc.exe" or folded == "plentyc":
@@ -635,6 +637,9 @@ def execute(arguments: &list[list[u8]]) -> Result[(), Error]:
         value, source = selected(&parent)?
         drop(source)
         return dispatch(&base, value, name, arguments, 1)
+    if const target.os == "windows":
+        if name == "plenty-manager-init.exe" and len(arguments) == 1:
+            return setup(&base, &parent, &invoked)
     if len(arguments) < 2:
         return Err(fail("usage: plenty-manager install VERSION | list | default VERSION | show | run VERSION -- TOOL ... | remove VERSION | update"))
     command = decode_utf8(arguments[1])?

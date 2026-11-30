@@ -38,6 +38,8 @@ def main():
                           .replace('"x86_64-unknown-linux-gnu"', json.dumps(host)))
         output = args.out.resolve() / ('plenty-manager.exe' if args.probe_windows else 'plenty-manager')
         subprocess.run([compiler, '--compile', source/'main.plenty', '-o', output], check=True)
+        if args.probe_windows:
+            shutil.copyfile(output, args.out / 'plenty-manager-init.exe')
         metadata = dict(compiler=report, compiler_sha256=hashlib.sha256(compiler.read_bytes()).hexdigest(),
                         manager_sha256=hashlib.sha256(output.read_bytes()).hexdigest(),
                         release_repository='plentylang/plenty', host=host)

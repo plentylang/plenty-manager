@@ -8,6 +8,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not read the manager package version' }
 
 $work = Join-Path ([IO.Path]::GetTempPath()) ("manager qualification " + [Guid]::NewGuid())
 $originalHome = $env:PLENTY_MANAGER_HOME
+$originalLocalAppData = $env:LOCALAPPDATA
 try {
     $name = "plenty-manager-$version-x86_64-pc-windows-msvc"
     $package = New-Item -ItemType Directory -Path (Join-Path $work $name) -Force
@@ -66,9 +67,20 @@ try {
     if (@(Get-ChildItem -LiteralPath $bin -Force -Filter '.publish-*').Count -ne 0) {
         throw 'Setup left staged files behind'
     }
-    # PowerShell returns the last native exit code to the Actions wrapper.
-    $global:LASTEXITCODE = 0
+    # Direct download and launch defaults to the current user's local app data.
+    Remove-Item Env:PLENTY_MANAGER_HOME
+    $env:LOCALAPPDATA = Join-Path $work 'local app data'
+    $bootstrap = Join-Path (Split-Path -Parent $managerPath) 'plenty-manager-init.exe'
+    & $bootstrap
+    if ($LASTEXITCODE -ne 0) { throw 'Direct bootstrap failed' }
+    $defaultBin = Join-Path $env:LOCALAPPDATA 'plenty-manager/bin'
+    foreach ($tool in 'plenty-manager.exe', 'plenty.exe', 'plentyc.exe') {
+        if ((Get-FileHash -LiteralPath (Join-Path $defaultBin $tool)).Hash -ne $digest) {
+            throw "Direct bootstrap installed an unexpected $tool"
+        }
+    }
 } finally {
     $env:PLENTY_MANAGER_HOME = $originalHome
+    $env:LOCALAPPDATA = $originalLocalAppData
     if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
 }
