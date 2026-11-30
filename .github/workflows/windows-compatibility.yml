@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: plentylang/plenty
-          ref: 91e678ccf01db1993ccc7216a5acc8de55c20253
+          ref: b0eb57ecdd03b95309dec50ea1cd331692a6dfcc
           persist-credentials: false
           path: compiler-src
       - name: Build pinned Windows compiler
@@ -36,6 +36,9 @@ jobs:
           & ./compiler-src/target/debug/plenty.exe --compile compiler-src/tests/native/windows-absolute-path.plenty -o $probe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $probe
+      - name: Verify Windows private directory creation and ACLs
+        if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
+        run: ./compiler-src/tests/native/windows-create-dirs.ps1 -Compiler compiler-src/target/debug/plenty.exe
       - name: Check manager home filesystem operations independently
         if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
         run: |
