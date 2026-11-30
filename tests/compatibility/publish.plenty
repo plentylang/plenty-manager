@@ -2,11 +2,20 @@ import std.io as io
 import std.fs as fs
 import std.path as path
 
-def main() -> Result[(), IoError | io.StreamError]:
-    print("open root")?
+def main() -> Result[(), IoError | io.StreamError | io.Partial]:
     root = fs.root(&path.from_text(".")?)?
-    print("create temporary file")?
-    mut staged = fs.temporary_file(&root)?
-    print("publish temporary file")?
-    staged.publish(&path.from_text("published")?)?
-    staged.close()
+    stage = path.from_text(".publish-probe")?
+    final = path.from_text("published")?
+    mut stream = root.create_file(&stage)?
+    io.write_all(&mut stream, &b"complete")?
+    stream.sync()?
+    stream.close()?
+    root.move(&stage, &final)?
+    drop(root.create_file(&stage)?)
+    match root.move(&stage, &final):
+        case Err(IoError.System(17i32)):
+            pass
+        case _:
+            return Err(IoError.InvalidInput)
+    root.remove_file(&stage)?
+    Ok(())

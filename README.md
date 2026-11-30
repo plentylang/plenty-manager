@@ -38,7 +38,7 @@ binaries remain unqualified even though compiler release archives exist there.
 
 ### Apple Silicon compatibility check
 
-The `Apple Silicon manager compatibility` workflow builds with the compiler tree from local PRs #1488 and #1489 on a native macOS 15 runner. To repeat the manager checks
+The `Apple Silicon manager compatibility` workflow builds with the compiler commit pinned in the workflow on a native macOS 15 runner. To repeat the manager checks
 on an Apple Silicon Mac, build that compiler checkout with `cargo build --locked --bin plenty`, extract the published compiler as a dispatch fixture, and run:
 
 ```sh
@@ -47,7 +47,7 @@ python3 scripts/build.py --probe-macos --compiler /path/to/plenty/target/debug/p
 python3 scripts/probe-manager.py target/probe/plenty-manager "$bootstrap"
 ```
 
-The check runs setup and update in a temporary manager home, compiles and runs
+The check runs the generated shell installer against the locally built archive, verifies the installed binary and proxies, and runs setup and update in a temporary manager home, compiles and runs
 a program through the installed proxy when both succeed, and exercises explicit
 dispatch against a separately seeded toolchain. The workflow also runs small
 rooted-publication and lock-inheritance examples with the locally built compiler
@@ -149,6 +149,13 @@ stop all manager/proxy processes, retain the highest valid `state-N` file, and
 archive older state files outside the manager home. Retain the latest state because it carries the current default. Automatic compaction,
 manager self-update, development toolchains and moving channels are deferred.
 These bounds and state retention are implementation limits, not a second backlog.
+
+The Apple Silicon qualification build writes the executable and state files to
+exclusive scratch files in the private destination directory. After writing
+and syncing, it renames the file to its final name with a no-replace check.
+A normal write or rename failure removes the scratch file. A killed process
+can leave a `.publish-<32 hex digits>` file beside the destination. Readers
+ignore it, and it can be removed when no manager command is running.
 
 On interruption, `.install-*` staging directories remain private and are never
 listed or selected. `recover` removes them only while holding the mutation lock.

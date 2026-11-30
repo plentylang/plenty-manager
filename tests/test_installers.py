@@ -62,6 +62,14 @@ class Installer(unittest.TestCase):
         mac.write_bytes(b'wrong')
         self.assertNotEqual(self.install('Darwin', 'arm64').returncode, 0)
 
+    def test_mac_archive_can_be_qualified_independently(self):
+        self.archive(MAC)
+        self.render()
+        self.assertEqual(self.install('Darwin', 'arm64').returncode, 0)
+        linux = self.install('Linux', 'x86_64')
+        self.assertNotEqual(linux.returncode, 0)
+        self.assertIn('no archive', linux.stderr)
+
     def test_windows_installer_requires_its_versioned_archive(self):
         self.archive(LINUX)
         self.render()

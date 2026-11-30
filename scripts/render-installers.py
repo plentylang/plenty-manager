@@ -20,11 +20,11 @@ def render(version, dist):
         if archive.is_file():
             with archive.open('rb') as source:
                 digests[target] = hashlib.file_digest(source, 'sha256').hexdigest()
-    if LINUX not in digests:
-        raise ValueError('the release requires its Linux archive')
+    if not (LINUX in digests or MAC in digests):
+        raise ValueError('the shell installer requires a Linux or macOS archive')
     text = (SCRIPTS / 'install.sh.in').read_text()
     (dist / 'install.sh').write_text(text.replace('@VERSION@', version)
-                                     .replace('@LINUX_SHA256@', digests[LINUX])
+                                     .replace('@LINUX_SHA256@', digests.get(LINUX, ''))
                                      .replace('@MAC_SHA256@', digests.get(MAC, '')))
     if WINDOWS in digests:
         text = (SCRIPTS / 'install.ps1.in').read_text()

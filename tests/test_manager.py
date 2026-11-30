@@ -222,6 +222,15 @@ class Manager(unittest.TestCase):
         self.run_manager('update')
         self.assertIn(b'0.2.0', self.run_manager('show').stdout)
 
+    def test_setup_refuses_existing_manager_and_removes_unpublished_stage(self):
+        bindir = self.home / 'bin'
+        bindir.mkdir(parents=True)
+        installed = bindir / 'plenty-manager'
+        installed.write_bytes(b'existing manager')
+        self.run_manager('setup', success=False)
+        self.assertEqual(installed.read_bytes(), b'existing manager')
+        self.assertEqual(list(bindir.iterdir()), [installed])
+
     def test_native_setup_and_install_without_compiler_rust_or_python_on_path(self):
         self.env['PATH'] = ''
         self.run_manager('setup')
