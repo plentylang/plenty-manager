@@ -1,0 +1,42 @@
+name: Apple Silicon manager compatibility
+on:
+  workflow_dispatch:
+  push:
+    branches: ['macos/compatibility-check']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      BOOTSTRAP: plenty-0.9.3-aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify Apple Silicon bootstrap compiler
+        id: bootstrap
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(uname -sm)" = 'Darwin arm64'
+          cd "$RUNNER_TEMP"
+          gh release download v0.9.3 -R plentylang/plenty -p "$BOOTSTRAP.tar.gz"
+          echo "fb7d67f33683ec8b0dba5a67f1ed99212394a7a5dafc7bea72078dd2ac30c22c  $BOOTSTRAP.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$BOOTSTRAP.tar.gz"
+          "$RUNNER_TEMP/$BOOTSTRAP/bin/plenty" --version
+      - name: Build native manager
+        run: python3 scripts/build.py --probe-macos --compiler "$RUNNER_TEMP/$BOOTSTRAP/bin/plenty" --out target/probe
+      - name: Exercise setup, update and dispatch
+        run: python3 scripts/probe-manager.py target/probe/plenty-manager "$RUNNER_TEMP/$BOOTSTRAP"
+      - name: Isolate rooted publication and lock inheritance failures
+        if: ${{ !cancelled() && steps.bootstrap.outcome == 'success' }}
+        run: |
+          probe_dir=$(mktemp -d)
+          cd "$probe_dir"
+          status=0
+          for source in "$GITHUB_WORKSPACE"/tests/compatibility/*.plenty; do
+            echo "::group::$(basename "$source")"
+            "$RUNNER_TEMP/$BOOTSTRAP/bin/plenty" --compile "$source" -o "$probe_dir/test" && "$probe_dir/test" || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"

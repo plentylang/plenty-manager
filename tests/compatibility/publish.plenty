@@ -1,0 +1,12 @@
+import std.io as io
+import std.fs as fs
+import std.path as path
+
+def main() -> Result[(), IoError | io.StreamError]:
+    print("open root")?
+    root = fs.root(&path.from_text(".")?)?
+    print("create temporary file")?
+    mut staged = fs.temporary_file(&root)?
+    print("publish temporary file")?
+    staged.publish(&path.from_text("published")?)?
+    staged.close()

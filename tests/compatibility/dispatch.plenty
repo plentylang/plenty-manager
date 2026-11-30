@@ -1,0 +1,13 @@
+import std.fs.lock as locks
+import std.path as path
+import std.process as process
+
+def main() -> Result[(), IoError | locks.LockError]:
+    print("acquire shared toolchain lock")?
+    owner = locks.acquire_now(&path.from_text("toolchain.lock")?, locks.Mode.Shared)?
+    mut command = process.command("/usr/bin/true")?
+    print("inherit lock")?
+    drop(owner.inherit_into(&mut command)?)
+    print("replace process")?
+    command.exec()?
+    Err(IoError.InvalidInput)

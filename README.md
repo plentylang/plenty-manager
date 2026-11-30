@@ -36,6 +36,25 @@ receipt records exact compiler/manager SHA-256 identities and compiler version.
 Only native Linux x86_64 GNU builds are admitted. ARM, macOS and Windows manager
 binaries remain unqualified even though compiler release archives exist there.
 
+### Apple Silicon compatibility check
+
+The `Apple Silicon manager compatibility` workflow builds with the published
+Plenty 0.9.3 compiler on a native macOS 15 runner. To repeat the manager checks
+on an Apple Silicon Mac, extract that compiler archive and run:
+
+```sh
+bootstrap=/absolute/path/to/plenty-0.9.3-aarch64-apple-darwin
+python3 scripts/build.py --probe-macos --compiler "$bootstrap/bin/plenty" --out target/probe
+python3 scripts/probe-manager.py target/probe/plenty-manager "$bootstrap"
+```
+
+The check runs setup and update in a temporary manager home, compiles and runs
+a program through the installed proxy when both succeed, and exercises explicit
+dispatch against a separately seeded toolchain. The workflow also runs small
+rooted-publication and lock-inheritance examples with the bootstrap compiler
+so they can report failures even when the full manager build fails. A failing
+command makes the workflow fail. Release qualification is tracked separately.
+
 ## Publishing a release
 
 Set the manager version in `plenty.toml`, review the change, and tag the approved

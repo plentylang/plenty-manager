@@ -26,7 +26,7 @@ from std.bytes import Bytes
 from std.fs import Root
 from std.path import Path
 
-const host: str = "x86_64-unknown-linux-gnu"
+from release_source import host
 const max_small: i64 = 1048576
 const max_archive: i64 = 536870912
 const max_metadata: i64 = 16777216

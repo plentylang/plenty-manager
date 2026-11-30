@@ -29,6 +29,7 @@ class Manager(unittest.TestCase):
         cls.fixtures = cls.base / 'responses'
         cls.fixtures.mkdir()
         (cls.source / 'release_source.plenty').write_text(
+            f'pub const host: str = "{HOST}"\n'
             'pub const fixture_transport: bool = True\n'
             f'pub const fixture_directory: str = {json.dumps(str(cls.fixtures), ensure_ascii=False)}\n'
             f'pub const repository: str = "{REPOSITORY}"\n'
