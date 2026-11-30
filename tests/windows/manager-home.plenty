@@ -1,0 +1,42 @@
+import std.fs as fs
+import std.path as path
+from std.path import Path
+
+def permissions(home: &Path) -> Result[(), IoError]:
+    root = fs.root(home)?
+    root.set_unix_mode(0o700u32)
+
+def children(home: &Path) -> Result[(), IoError]:
+    root = fs.root(home)?
+    drop(root.create_dirs(&path.from_text("locks")?)?)
+    Ok(())
+
+def check(label: &strview, result: Result[(), IoError]) -> Result[bool, IoError]:
+    match result:
+        case Ok(_):
+            print(label, "ok")?
+            Ok(True)
+        case Err(cause):
+            print(label, cause)?
+            Ok(False)
+
+def main() -> Result[i32, IoError]:
+    # The runner puts this executable in a fresh temporary working directory.
+    # An existing root lets the later checks run even when creation fails.
+    home = path.from_text(".")?
+    created = check("fs.create_dirs", fs.create_dirs(&path.from_text("fresh home/data")?))?
+    opened = check("fs.root", open_root(&home))?
+    mode = check("Root.set_unix_mode", permissions(&home))?
+    resolved = check("fs.canonicalize", canonical(&home))?
+    nested = check("Root.create_dirs", children(&home))?
+    if created and opened and mode and resolved and nested:
+        return Ok(0i32)
+    Ok(1i32)
+
+def open_root(home: &Path) -> Result[(), IoError]:
+    drop(fs.root(home)?)
+    Ok(())
+
+def canonical(home: &Path) -> Result[(), IoError]:
+    drop(fs.canonicalize(home)?)
+    Ok(())

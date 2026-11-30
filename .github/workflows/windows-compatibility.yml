@@ -36,6 +36,21 @@ jobs:
           & ./compiler-src/target/debug/plenty.exe --compile compiler-src/tests/native/windows-absolute-path.plenty -o $probe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $probe
+      - name: Check manager home filesystem operations independently
+        if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
+        run: |
+          $work = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          New-Item -ItemType Directory -Path $work | Out-Null
+          try {
+            $probe = Join-Path $work 'manager home probe.exe'
+            & ./compiler-src/target/debug/plenty.exe --compile tests/windows/manager-home.plenty -o $probe
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Push-Location $work
+            try { & $probe } finally { Pop-Location }
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item -LiteralPath $work -Recurse -Force
+          }
       - name: Verify and extract Windows x64 bootstrap compiler
         id: bootstrap
         if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
