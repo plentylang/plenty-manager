@@ -1,0 +1,31 @@
+name: Windows manager compatibility
+on:
+  workflow_dispatch:
+  push:
+    branches: ['windows/native-qualification']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      BOOTSTRAP: plenty-0.9.3-x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Verify and extract Windows x64 bootstrap compiler
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Set-Location $env:RUNNER_TEMP
+          $archive = "$env:BOOTSTRAP.zip"
+          gh release download v0.9.3 -R plentylang/plenty -p $archive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne 'cb196be9483d48ae29bf7988abb1749ed3affe8f0139ad23ba05ef7942288bb2') {
+            throw 'Windows compiler archive digest mismatch'
+          }
+          Expand-Archive $archive -DestinationPath .
+      - name: Build Windows manager executable
+        run: python scripts/build.py --probe-windows --compiler "$env:RUNNER_TEMP/$env:BOOTSTRAP/bin/plenty.exe" --out target/probe
+      - name: Exercise fresh setup, update and compiler dispatch
+        run: python scripts/probe-manager.py target/probe/plenty-manager.exe "$env:RUNNER_TEMP/$env:BOOTSTRAP"
