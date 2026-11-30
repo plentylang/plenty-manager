@@ -411,7 +411,12 @@ def validate_archive(file: io.FileStream, expected: &strview) -> Result[(), Erro
     inflater = compress.decompressor(compress.Format.Gzip, file, 1073741824)?
     mut reader = archive.tar_reader(inflater)?
     mut seen: set[str] = set()?
-    mut required: set[str] = set()?
+    mut required = {f"{expected}/bin/plenty"?, f"{expected}/bin/plentyc"?}?
+    if host == "aarch64-apple-darwin":
+        required.add(f"{expected}/bin/libplenty_dataframe_v1.dylib"?)?
+    else:
+        required.add(f"{expected}/bin/libplenty_dataframe_v1.so"?)?
+        required.add(f"{expected}/bin/libplenty_linalg_v1.so"?)?
     while True:
         match reader.next()?:
             case Nothing:
@@ -437,16 +442,16 @@ def validate_archive(file: io.FileStream, expected: &strview) -> Result[(), Erro
                         return Err(fail("unsafe archive path"))
                 match entry.kind:
                     case archive.EntryKind.File:
-                        if name == f"{expected}/bin/plenty"? or name == f"{expected}/bin/plentyc"? or name == f"{expected}/bin/libplenty_dataframe_v1.so"? or name == f"{expected}/bin/libplenty_linalg_v1.so"?:
+                        if name in required:
                             if entry.size == 0:
                                 return Err(fail("empty required release file"))
-                            required.add(name)?
+                            drop(required.discard(name))
                     case archive.EntryKind.Directory:
                         pass
                     case _:
                         return Err(fail("release archives must not contain links or special files"))
-    if len(required) != 4:
-        return Err(fail("release archive lacks compilers or matching Linux engines"))
+    if len(required) != 0:
+        return Err(fail("release archive lacks compilers or matching host engines"))
     Ok(())
 
 def install(base: &Path, artifact: &Artifact) -> Result[(), Error]:
@@ -507,9 +512,16 @@ def initialize(base: &Path) -> Result[Root, Error]:
     drop(parent.create_dirs(&leaf("toolchains")?)?)
     Ok(parent)
 
-def setup(base: &Path, parent: &Root) -> Result[(), Error]:
+def setup(base: &Path, parent: &Root, invoked: &Path) -> Result[(), Error]:
     bin = parent.create_dirs(&leaf("bin")?)?
-    mut source = io.open_path(&leaf("/proc/self/exe")?, "r")?
+    # The installer invokes the binary by path inside its private download directory.
+    source_path = if host == "aarch64-apple-darwin":
+        if 47u8 not in invoked.as_bytes():
+            return Err(fail("run setup using the downloaded manager's full path"))
+        invoked.copy()?
+    else:
+        leaf("/proc/self/exe")?
+    mut source = io.open_path(&source_path, "r")?
     mut output = fs.temporary_file(&bin)?
     copied = read(&mut source, 134217728)?
     io.write_all(&mut output.stream, &copied)?
@@ -544,7 +556,7 @@ def execute(arguments: &list[list[u8]]) -> Result[(), Error]:
     if command == "setup":
         if len(arguments) != 2:
             return Err(fail("setup takes no arguments"))
-        return setup(&base, &parent)
+        return setup(&base, &parent, &invoked)
     if command == "run":
         if len(arguments) < 5 or decode_utf8(arguments[3])? != "--":
             return Err(fail("usage: plenty-manager run VERSION -- plenty|plentyc [ARGS...]"))

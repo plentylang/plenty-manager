@@ -8,11 +8,26 @@ permissions:
 jobs:
   probe:
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 90
     env:
       BOOTSTRAP: plenty-0.9.3-aarch64-apple-darwin
     steps:
       - uses: actions/checkout@v4
+      # Both reviewed compiler branches are already available to this runner.
+      # Verify the combined tree against local compiler main at df9e23166.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: plentylang/plenty
+          ref: a35e1cfbf518167542dc7cd39c930299be911462
+          fetch-depth: 0
+          persist-credentials: false
+          path: compiler-src
+      - name: Build compiler with both reviewed Darwin fixes
+        working-directory: compiler-src
+        run: |
+          git -c user.name=qualification -c user.email=qualification@localhost merge --no-edit 3b1a779059ceb62409433508d883e40ba315d6de
+          test "$(git rev-parse 'HEAD^{tree}')" = 11083322c47a5fe476c35a4ce918ec23431de2b4
+          cargo build --locked --bin plenty
       - name: Verify Apple Silicon bootstrap compiler
         id: bootstrap
         env:
@@ -25,7 +40,7 @@ jobs:
           tar -xzf "$BOOTSTRAP.tar.gz"
           "$RUNNER_TEMP/$BOOTSTRAP/bin/plenty" --version
       - name: Build native manager
-        run: python3 scripts/build.py --probe-macos --compiler "$RUNNER_TEMP/$BOOTSTRAP/bin/plenty" --out target/probe
+        run: python3 scripts/build.py --probe-macos --compiler compiler-src/target/debug/plenty --out target/probe
       - name: Exercise setup, update and dispatch
         run: python3 scripts/probe-manager.py target/probe/plenty-manager "$RUNNER_TEMP/$BOOTSTRAP"
       - name: Isolate rooted publication and lock inheritance failures
@@ -36,7 +51,7 @@ jobs:
           status=0
           for source in "$GITHUB_WORKSPACE"/tests/compatibility/*.plenty; do
             echo "::group::$(basename "$source")"
-            "$RUNNER_TEMP/$BOOTSTRAP/bin/plenty" --compile "$source" -o "$probe_dir/test" && "$probe_dir/test" || status=1
+            "$GITHUB_WORKSPACE/compiler-src/target/debug/plenty" --compile "$source" -o "$probe_dir/test" && "$probe_dir/test" || status=1
             echo "::endgroup::"
           done
           exit "$status"
