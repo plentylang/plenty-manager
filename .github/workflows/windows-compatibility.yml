@@ -2,18 +2,36 @@ name: Windows manager compatibility
 on:
   workflow_dispatch:
   push:
-    branches: ['windows/native-qualification']
+    branches: ['windows/native-qualification', 'manager/windows-installer-qualification']
 permissions:
   contents: read
 jobs:
   probe:
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 90
     env:
       BOOTSTRAP: plenty-0.9.3-x86_64-pc-windows-msvc
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: plentylang/plenty
+          ref: 34368fb548d62e91c165fa556830bc25349c7e07
+          persist-credentials: false
+          path: compiler-src
+      - name: Build compiler with Windows environment lookup
+        id: compiler
+        working-directory: compiler-src
+        run: cargo build --locked --bin plenty
+      - name: Check Unicode, empty and missing Windows environment variables
+        run: |
+          $probe = Join-Path $env:RUNNER_TEMP 'manager environment probe.exe'
+          & ./compiler-src/target/debug/plenty.exe --compile tests/windows/environment.plenty -o $probe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "import os,subprocess,sys; e=dict(os.environ,PLENTY_TEST_MANAGER_HOME=r'C:\Users\Plenty 🪟\manager home',PLENTY_TEST_EMPTY=''); e.pop('PLENTY_TEST_ABSENT',None); subprocess.run([sys.argv[1]],env=e,check=True)" $probe
       - name: Verify and extract Windows x64 bootstrap compiler
+        id: bootstrap
+        if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -26,6 +44,12 @@ jobs:
           }
           Expand-Archive $archive -DestinationPath .
       - name: Build Windows manager executable
-        run: python scripts/build.py --probe-windows --compiler "$env:RUNNER_TEMP/$env:BOOTSTRAP/bin/plenty.exe" --out target/probe
+        id: manager
+        if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
+        run: python scripts/build.py --probe-windows --compiler compiler-src/target/debug/plenty.exe --out target/probe
+      - name: Exercise the generated PowerShell installer
+        if: ${{ !cancelled() && steps.manager.outcome == 'success' }}
+        run: ./tests/qualify-windows-installer.ps1 -Manager target/probe/plenty-manager.exe
       - name: Exercise fresh setup, update and compiler dispatch
+        if: ${{ !cancelled() && steps.manager.outcome == 'success' && steps.bootstrap.outcome == 'success' }}
         run: python scripts/probe-manager.py target/probe/plenty-manager.exe "$env:RUNNER_TEMP/$env:BOOTSTRAP"

@@ -79,3 +79,11 @@ class Installer(unittest.TestCase):
         self.render()
         self.assertIn(hashlib.sha256(b'fixture').hexdigest(), installer.read_text())
         self.assertNotIn('@VERSION@', installer.read_text())
+
+    def test_windows_archive_can_be_qualified_independently(self):
+        archive = self.dist/'plenty-manager-1.2.3-x86_64-pc-windows-msvc.zip'
+        archive.write_bytes(b'windows fixture')
+        self.render()
+        self.assertIn(hashlib.sha256(archive.read_bytes()).hexdigest(),
+                      (self.dist/'install.ps1').read_text())
+        self.assertFalse((self.dist/'install.sh').exists())

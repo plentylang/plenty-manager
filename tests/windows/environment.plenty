@@ -1,0 +1,14 @@
+import std.env as env
+
+def main() -> Result[(), IoError]:
+    value = env.get("PLENTY_TEST_MANAGER_HOME")?.ok_or(IoError.InvalidInput)?
+    if value != "C:\\Users\\Plenty 🪟\\manager home":
+        return Err(IoError.InvalidInput)
+    empty = env.get("PLENTY_TEST_EMPTY")?.ok_or(IoError.InvalidInput)?
+    if len(empty) != 0:
+        return Err(IoError.InvalidInput)
+    match env.get("PLENTY_TEST_ABSENT")?:
+        case Some(_):
+            Err(IoError.InvalidInput)
+        case Nothing:
+            Ok(())

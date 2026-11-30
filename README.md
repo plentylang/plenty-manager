@@ -54,6 +54,29 @@ rooted-publication and lock-inheritance examples with the locally built compiler
 so they can report failures even when the full manager build fails. A failing
 command makes the workflow fail. Release qualification is tracked separately.
 
+### Windows x64 compatibility check
+
+The Windows workflow builds the compiler revision pinned in
+`.github/workflows/windows-compatibility.yml`. It checks that a manager can
+read Unicode, empty and missing environment variables. The PowerShell check
+packages the manager as a versioned ZIP, verifies that the generated installer
+rejects a corrupt download, then installs the intact archive in a temporary
+home and checks for `plenty-manager.exe`, `plenty.exe` and `plentyc.exe`.
+
+To run the checks on x64 Windows, build the pinned compiler with
+`cargo build --locked --bin plenty` and extract the published Windows x64
+Plenty 0.9.3 compiler as the dispatch fixture. From the manager checkout, run:
+
+```powershell
+python scripts/build.py --probe-windows --compiler C:/src/plenty/target/debug/plenty.exe --out target/probe
+./tests/qualify-windows-installer.ps1 -Manager target/probe/plenty-manager.exe
+python scripts/probe-manager.py target/probe/plenty-manager.exe C:/fixtures/plenty-0.9.3-x86_64-pc-windows-msvc
+```
+
+The live check runs setup and update, compiles and executes a sample through
+the installed proxy when both succeed, and separately exercises a seeded
+compiler. Windows qualification remains open until these checks pass.
+
 ## Publishing a release
 
 Set the manager version in `plenty.toml`, review the change, and tag the approved
