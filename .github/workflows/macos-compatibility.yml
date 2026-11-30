@@ -2,7 +2,7 @@ name: Apple Silicon manager compatibility
 on:
   workflow_dispatch:
   push:
-    branches: ['macos/compatibility-check', 'manager/darwin-private-publication']
+    branches: ['macos/compatibility-check', 'manager/darwin-private-publication', 'manager/qualify-darwin-archive']
 permissions:
   contents: read
 jobs:
@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: plentylang/plenty
-          ref: 0fc91491a5cd760452099657496fd23bd26db427
+          ref: 8f584a536e8e86caf92473ebcf0f678da066a814
           persist-credentials: false
           path: compiler-src
       - name: Build compiler with Darwin manager filesystem and dispatch support
@@ -61,6 +61,17 @@ jobs:
           cmp target/probe/plenty-manager "$PLENTY_MANAGER_HOME/bin/plenty-manager"
           test "$(readlink "$PLENTY_MANAGER_HOME/bin/plenty")" = plenty-manager
           test "$(readlink "$PLENTY_MANAGER_HOME/bin/plentyc")" = plenty-manager
+      - name: Exercise compiler archive installation with local release fixtures
+        if: ${{ !cancelled() && steps.manager.outcome == 'success' }}
+        working-directory: tests
+        env:
+          PLENTY_MANAGER_COMPILER: ${{ github.workspace }}/compiler-src/target/debug/plenty
+          PLENTY_MANAGER_FIXTURE_HOST: aarch64-apple-darwin
+        run: |
+          python3 -B -m unittest -v \
+            test_manager.Manager.test_dispatch_rejects_linked_receipt_and_installation \
+            test_manager.Manager.test_hostile_archive_and_recovery \
+            test_manager.Manager.test_update_filters_prereleases_drafts_and_host_assets
       - name: Exercise setup, update and dispatch
         if: ${{ !cancelled() && steps.manager.outcome == 'success' }}
         run: python3 scripts/probe-manager.py target/probe/plenty-manager "$RUNNER_TEMP/$BOOTSTRAP"
