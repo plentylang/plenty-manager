@@ -20,18 +20,21 @@ def render(version, dist):
         if archive.is_file():
             with archive.open('rb') as source:
                 digests[target] = hashlib.file_digest(source, 'sha256').hexdigest()
-    if not (LINUX in digests or MAC in digests):
-        raise ValueError('the shell installer requires a Linux or macOS archive')
-    text = (SCRIPTS / 'install.sh.in').read_text()
-    (dist / 'install.sh').write_text(text.replace('@VERSION@', version)
-                                     .replace('@LINUX_SHA256@', digests.get(LINUX, ''))
-                                     .replace('@MAC_SHA256@', digests.get(MAC, '')))
+    if not digests:
+        raise ValueError('no supported manager archive in release directory')
+    if WINDOWS not in digests and (dist / 'install.ps1').exists():
+        raise ValueError('stale Windows installer in release directory')
+    if LINUX in digests or MAC in digests:
+        text = (SCRIPTS / 'install.sh.in').read_text()
+        (dist / 'install.sh').write_text(text.replace('@VERSION@', version)
+                                         .replace('@LINUX_SHA256@', digests.get(LINUX, ''))
+                                         .replace('@MAC_SHA256@', digests.get(MAC, '')))
+    elif (dist / 'install.sh').exists():
+        raise ValueError('stale shell installer in release directory')
     if WINDOWS in digests:
         text = (SCRIPTS / 'install.ps1.in').read_text()
         (dist / 'install.ps1').write_text(text.replace('@VERSION@', version)
                                           .replace('@SHA256@', digests[WINDOWS]))
-    elif (dist / 'install.ps1').exists():
-        raise ValueError('stale Windows installer in release directory')
 
 
 if __name__ == '__main__':
