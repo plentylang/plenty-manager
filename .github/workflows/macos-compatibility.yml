@@ -16,10 +16,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: plentylang/plenty
-          ref: 8f584a536e8e86caf92473ebcf0f678da066a814
+          ref: 89583f95f8ca2c3c3e038b47191437155d1ab2ee
           persist-credentials: false
           path: compiler-src
-      - name: Build compiler with Darwin manager filesystem and dispatch support
+      - name: Build compiler with Darwin filesystem, proxy and network support
         working-directory: compiler-src
         run: cargo build --locked --bin plenty
       - name: Verify Apple Silicon bootstrap compiler
