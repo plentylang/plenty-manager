@@ -125,8 +125,9 @@ def read_path(name: &Path, limit: i64) -> Result[Bytes, Error]:
     mut file = io.open_path(name, "r")?
     read(&mut file, limit)
 
-def text_path(name: &Path) -> Result[str, Error]:
-    data = read_path(name, max_small)?
+def read_receipt(directory: &Root) -> Result[str, Error]:
+    mut file = directory.read_file(&leaf("artifact.json")?)?
+    data = read(&mut file, max_small)?
     Ok(data.to_text()?)
 
 def home() -> Result[Path, Error]:
@@ -266,22 +267,25 @@ def selected(parent: &Root) -> Result[(str, str), Error]:
         return Err(fail("no toolchain selected; run plenty-manager install VERSION, then plenty-manager default VERSION"))
     Ok((version(value.default)?, "default"))
 
-def exists(name: &Path) -> Result[bool, Error]:
-    match fs.symlink_metadata(name):
-        case Ok(info):
-            if not info.is_dir():
-                return Err(fail("installation is not a directory"))
-            Ok(True)
+def open_installation(name: &Path) -> Result[Option[Root], Error]:
+    match fs.root(name):
+        case Ok(directory):
+            Ok(Some(directory))
         case Err(IoError.System(2i32)):
-            Ok(False)
+            Ok(Nothing)
+        case Err(IoError.System(20i32)):
+            Err(fail("installation is not a directory"))
         case Err(error):
             Err(error)
 
 def installed(base: &Path, value: &strview) -> Result[Path, Error]:
     directory = installation(base, value)?
-    if not exists(&directory)?:
-        return Err(fail(f"toolchain {value} is not installed; run plenty-manager install {value}"?))
-    record = text_path(&directory.join(&leaf("artifact.json")?)?)?
+    opened = match open_installation(&directory)?:
+        case Some(root):
+            root
+        case Nothing:
+            return Err(fail(f"toolchain {value} is not installed; run plenty-manager install {value}"?))
+    record = read_receipt(&opened)?
     artifact = json.load[Artifact](record.as_bytes(), &json.codec_options())?
     if artifact.version != value or artifact.host != host:
         return Err(fail("installed artifact receipt does not match its release identity"))
@@ -507,11 +511,13 @@ def install(base: &Path, artifact: &Artifact) -> Result[(), Error]:
     tools = fs.root(&tools_path)?
     receipt = json.dump(artifact, &json.limits())?
     destination = tools_path.join(&leaf(&identity)?)?
-    if exists(&destination)?:
-        prior = text_path(&destination.join(&leaf("artifact.json")?)?)?
-        if prior != receipt.to_text()?:
-            return Err(fail("conflicting content for an existing release identity"))
-        return Ok(())
+    match open_installation(&destination)?:
+        case Some(existing):
+            if read_receipt(&existing)? != receipt.to_text()?:
+                return Err(fail("conflicting content for an existing release identity"))
+            return Ok(())
+        case Nothing:
+            pass
     content = fetch(&artifact.url, artifact.size)?
     if content.len() != artifact.size or encoding.hex_text(&crypto.sha256(&content)?)? != artifact.sha256:
         return Err(fail("release archive size or SHA-256 mismatch"))
@@ -605,7 +611,7 @@ def execute(arguments: &list[list[u8]]) -> Result[(), Error]:
         value, source = selected(&parent)?
         directory = installation(&base, &value)?
         executable = directory.join(&leaf(&f"payload/plenty-{value}-{host}/bin/plenty"?)?)?
-        print("version:", value, "source:", source, "executable:", executable.to_string()?, "installed:", exists(&directory)?)?
+        print("version:", value, "source:", source, "executable:", executable.to_string()?, "installed:", open_installation(&directory)?.is_some())?
         return Ok(())
     if command == "list":
         if len(arguments) != 2:
