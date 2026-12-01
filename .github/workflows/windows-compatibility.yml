@@ -17,13 +17,15 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: plentylang/plenty
-          ref: 7353f41e23c06b07b3623633392a66a2594a9d56
+          ref: 851ebd0bfff7b368c806ffaf95ae4244d9b77545
           persist-credentials: false
           path: compiler-src
       - name: Build pinned Windows compiler
         id: compiler
         working-directory: compiler-src
         run: cargo build --locked --bin plenty
+      - name: Resolve localhost and verify nonblocking TCP, timeout and EOF
+        run: python compiler-src/tests/native/windows-outbound.py compiler-src/target/debug/plenty.exe
       - name: Check Windows trust-anchor restrictions in memory
         working-directory: compiler-src
         run: cargo test --locked -p plenty-runtime --lib windows_anchor_snapshot_respects_trust_policy
