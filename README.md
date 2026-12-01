@@ -71,6 +71,11 @@ It installs `plenty-manager.exe`, `plenty.exe` and `plentyc.exe` in
 An absolute `PLENTY_MANAGER_HOME` overrides the install location. These
 executables are qualification outputs pending a Windows release.
 
+Fresh setup passed on a native Windows x64 runner with both the PowerShell
+installer and the standalone init executable. The installed executables matched
+the downloaded manager byte for byte. Compiler update and dispatch still need
+to pass before a Windows release.
+
 To run the checks on x64 Windows, build the pinned compiler with
 `cargo build --locked --bin plenty` and extract the published Windows x64
 Plenty 0.9.3 compiler as the dispatch fixture. From the manager checkout, run:
