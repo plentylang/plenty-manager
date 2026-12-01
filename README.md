@@ -73,8 +73,11 @@ executables are qualification outputs pending a Windows release.
 
 Fresh setup passed on a native Windows x64 runner with both the PowerShell
 installer and the standalone init executable. The installed executables matched
-the downloaded manager byte for byte. Compiler update and dispatch still need
-to pass before a Windows release.
+the downloaded manager byte for byte. On the native runner, `update` installed
+the published Windows x64 compiler ZIP for Plenty 0.9.3. The ZIP fixture also
+verified default and project-pin selection in a Unicode directory. Compiler
+dispatch and transfer of the running toolchain lock still need to pass before
+a Windows manager release.
 
 To run the checks on x64 Windows, build the pinned compiler with
 `cargo build --locked --bin plenty` and extract the published Windows x64
