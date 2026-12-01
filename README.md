@@ -34,7 +34,7 @@ The tests use only Python's standard library. Neither Python, Rust, Cargo nor a
 Plenty compiler is needed to run the native manager. The build
 receipt records exact compiler/manager SHA-256 identities and compiler version.
 The public manager release currently ships Linux x86_64 GNU binaries. Native
-Windows x64 qualification builds are available from the Windows workflow.
+Windows x64 qualification builds are available from the Windows workflow. The release workflow tests the Linux installer and both Windows installers before publishing their assets on a version tag. A manual run checks the same assets without publishing.
 
 ### Apple Silicon compatibility check
 

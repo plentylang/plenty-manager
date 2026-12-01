@@ -675,7 +675,7 @@ def execute(arguments: &list[list[u8]]) -> Result[(), Error]:
     if command == "--version":
         if len(arguments) != 2:
             return Err(fail("--version takes no arguments"))
-        print("plenty-manager 0.1.0", host, "built with", release_source.build_compiler)?
+        print("plenty-manager 0.1.1", host, "built with", release_source.build_compiler)?
         return Ok(())
     if command == "setup":
         if len(arguments) != 2:

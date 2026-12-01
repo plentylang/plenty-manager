@@ -1,5 +1,6 @@
 name: Windows manager compatibility
 on:
+  workflow_call:
   workflow_dispatch:
   push:
     branches: ['windows/native-qualification', 'manager/windows-installer-qualification']
