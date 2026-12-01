@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: plentylang/plenty
-          ref: 6f626b6ffe0839f80fe6686b1eb87310ab7a2e2a
+          ref: 9b4ac519a5e9ce6d505bf2436310141841c64d5a
           persist-credentials: false
           path: compiler-src
       - name: Build pinned Windows compiler
@@ -40,7 +40,7 @@ jobs:
       - name: Verify Windows private directory creation and ACLs
         if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
         run: ./compiler-src/tests/native/windows-create-dirs.ps1 -Compiler compiler-src/target/debug/plenty.exe
-      - name: Check held Windows roots, ACL updates and canonical paths
+      - name: Check held Windows roots, independent directory listings, ACLs and canonical paths
         if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
         run: ./compiler-src/tests/native/windows-root.ps1 -Compiler compiler-src/target/debug/plenty.exe
       - name: Check native Windows manager lock acquisition and contention
