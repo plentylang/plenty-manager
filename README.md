@@ -35,7 +35,7 @@ PLENTY_MANAGER_COMPILER=/absolute/path/to/plenty python3 -B -m unittest discover
 The tests use only Python's standard library. Neither Python, Rust, Cargo nor a
 Plenty compiler is needed to run the native manager. The build
 receipt records exact compiler/manager SHA-256 identities and compiler version.
-The release workflow tests the Linux installer and both Windows installers before publishing their assets on a version tag. A manual run checks the same assets without publishing.
+The release workflow tests the shell installer on Linux x86_64 and Apple Silicon macOS and qualifies both Windows x64 installers before publishing on a version tag. A manual run checks the same assets without publishing.
 
 ### Apple Silicon compatibility check
 
@@ -53,7 +53,7 @@ a program through the installed proxy when both succeed, and exercises explicit
 dispatch against a separately seeded toolchain. The workflow also runs small
 rooted-publication and lock-inheritance examples with the locally built compiler
 so they can report failures even when the full manager build fails. A failing
-command makes the workflow fail. Release qualification is tracked separately.
+command makes the workflow fail. The release workflow reuses this job and publishes the same archive the installer exercised.
 
 ### Windows x64 compatibility check
 
@@ -98,7 +98,7 @@ compiler.
 
 ## Publishing a release
 
-Update the manager version in `plenty.toml` and the version banner in `src/main.plenty`, review the change, and tag the approved commit with the matching `vMAJOR.MINOR.PATCH`. The release workflow packages on glibc 2.28 and native Windows x64. It verifies both archives and the standalone Windows installer, then publishes them with their checksums and bootstrap scripts.
+Update the manager version in `plenty.toml` and the version banner in `src/main.plenty`, review the change, and tag the approved commit with the matching `vMAJOR.MINOR.PATCH`. The release workflow packages on glibc 2.28, Apple Silicon macOS and native Windows x64. After all three jobs pass, it verifies the archives and the standalone Windows installer, then renders the bootstrap scripts from the assembled release assets. The shell installer embeds the digests of both Unix archives.
 A manual run on a branch builds downloadable test artifacts. Published tags and
 assets should be treated as immutable.
 

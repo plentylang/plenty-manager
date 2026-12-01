@@ -33,15 +33,19 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  macos:
+    uses: ./.github/workflows/macos-compatibility.yml
+
   windows:
     uses: ./.github/workflows/windows-compatibility.yml
 
   publish:
-    needs: [build, windows]
+    needs: [build, macos, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: actions/download-artifact@v4
         with:
           name: manager-release
@@ -50,17 +54,27 @@ jobs:
         with:
           name: windows-x64-manager
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-arm64-manager
+          path: dist
       - name: Verify the assembled release assets
         working-directory: dist
         run: |
           shopt -s failglob
           sha256sum --strict -c plenty-manager-*-x86_64-unknown-linux-gnu.tar.gz.sha256
+          sha256sum --strict -c plenty-manager-*-aarch64-apple-darwin.tar.gz.sha256
           sha256sum --strict -c plenty-manager-*-x86_64-pc-windows-msvc.zip.sha256
           sha256sum --strict -c plenty-manager-init.exe.sha256
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("../plenty.toml","rb"))["package"]["version"])')
+          for archive in "plenty-manager-$version-"{x86_64-unknown-linux-gnu.tar.gz,aarch64-apple-darwin.tar.gz,x86_64-pc-windows-msvc.zip}; do
+            test -s "$archive"
+          done
+          python3 ../scripts/render-installers.py "$version" .
           test -s install.ps1 && test -s install.sh
       - name: Publish verified tag and assets
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Plenty Manager $GITHUB_REF_NAME" --notes "Linux x86_64 (glibc 2.28 or newer): run install.sh. Windows x64: download and run plenty-manager-init.exe." dist/*
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Plenty Manager $GITHUB_REF_NAME" --notes "Linux x86_64 (glibc 2.28 or newer) and Apple Silicon macOS: run install.sh. Windows x64: download and run plenty-manager-init.exe." dist/*
