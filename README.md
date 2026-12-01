@@ -2,7 +2,7 @@
 
 A native manager written in Plenty, with offline compiler proxies, exact project
 pins, side-by-side installations, GitHub Releases downloads and confined installation.
-The initial release target is x86_64 GNU/Linux with glibc 2.28 or newer.
+Manager binaries are available for Linux x86_64 (glibc 2.28 or newer) and Windows x64.
 
 Compiler versions come directly from **`plentylang/plenty` GitHub Releases**. The
 repository identity and verified system TLS authenticate downloads; no separate
@@ -10,19 +10,21 @@ catalog, signing key or metadata publication service is required.
 
 ## Release installation
 
-For a published release, the Unix bootstrap command is:
+**Windows x64.** Download and run [plenty-manager-init.exe](https://github.com/plentylang/plenty-manager/releases/latest/download/plenty-manager-init.exe). Setup installs the manager and compiler proxies in `%LOCALAPPDATA%\plenty-manager\bin`.
+
+**Linux x86_64.** Run the shell installer.
 
 ```sh
 curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://github.com/plentylang/plenty-manager/releases/latest/download/install.sh | sh
 ```
 
-The installer downloads the archive for its own manager version, verifies its
-embedded SHA-256, and runs setup. Add the printed directory to PATH, then run
-`plenty-manager update` to install and select the stable compiler.
+The shell installer verifies the archive against its embedded SHA-256 before running setup.
+
+On either platform, add the directory printed by setup to PATH. In a terminal with the updated PATH, run `plenty-manager update` to install and select the stable compiler, then `plenty --version` to check it.
 
 ## Build and qualification
 
-Release builds use the published Plenty 0.9.3 Linux compiler. Its archive digest
+Linux release builds use the published Plenty 0.9.3 compiler. Its archive digest
 is pinned in `scripts/package-release.sh`. For a development build:
 
 ```sh
@@ -33,8 +35,7 @@ PLENTY_MANAGER_COMPILER=/absolute/path/to/plenty python3 -B -m unittest discover
 The tests use only Python's standard library. Neither Python, Rust, Cargo nor a
 Plenty compiler is needed to run the native manager. The build
 receipt records exact compiler/manager SHA-256 identities and compiler version.
-The public manager release currently ships Linux x86_64 GNU binaries. Native
-Windows x64 qualification builds are available from the Windows workflow. The release workflow tests the Linux installer and both Windows installers before publishing their assets on a version tag. A manual run checks the same assets without publishing.
+The release workflow tests the Linux installer and both Windows installers before publishing their assets on a version tag. A manual run checks the same assets without publishing.
 
 ### Apple Silicon compatibility check
 
@@ -68,8 +69,7 @@ The Windows qualification build produces `plenty-manager-init.exe` alongside
 `plenty-manager.exe`. Launching the init executable without arguments runs setup.
 It installs `plenty-manager.exe`, `plenty.exe` and `plentyc.exe` in
 `%LOCALAPPDATA%\plenty-manager\bin` and prints the directory to add to PATH.
-An absolute `PLENTY_MANAGER_HOME` overrides the install location. These
-executables are qualification outputs pending a Windows release.
+An absolute `PLENTY_MANAGER_HOME` overrides the install location.
 
 Fresh setup passed on a native Windows x64 runner with both the PowerShell
 installer and the standalone init executable. The installed executables matched
@@ -80,12 +80,7 @@ proxy compiled and ran a program, and explicit `plenty-manager run` launched the
 published compiler. The foreground launch probe checked argument and stream
 forwarding, the compiler's exit status and lock lifetime after proxy termination.
 
-Successful Windows compatibility runs attach `windows-x64-manager`. Extract
-that workflow artifact and run `plenty-manager-init.exe` to try the native
-bootstrap. It contains the same executable bytes as the manager in the ZIP.
-The two SHA-256 files cover the bootstrap and ZIP respectively. The ZIP also
-contains the bootstrap compiler revision and hash, manager hash and licenses.
-The generated PowerShell installer targets versioned release assets once published.
+The standalone installer contains the same executable bytes as the manager in the release ZIP. Each has a SHA-256 checksum file. The ZIP also contains the bootstrap compiler revision and hash, manager hash and licenses. The [PowerShell installer](https://github.com/plentylang/plenty-manager/releases/latest/download/install.ps1) downloads and verifies the versioned ZIP before running setup.
 
 To run the checks on x64 Windows, build the pinned compiler with
 `cargo build --locked --bin plenty` and extract the published Windows x64
@@ -99,21 +94,18 @@ python scripts/probe-manager.py target/probe/plenty-manager.exe C:/fixtures/plen
 
 The live check runs setup and update, compiles and executes a sample through
 the installed proxy when both succeed, and separately exercises a seeded
-compiler. Windows qualification remains open until these checks pass.
+compiler.
 
 ## Publishing a release
 
-Set the manager version in `plenty.toml`, review the change, and tag the approved
-commit with the matching `vMAJOR.MINOR.PATCH`. The release workflow downloads
-the compiler, verifies its pinned digest, tests and packages on glibc 2.28, and
-publishes the manager archive, checksum and version-specific bootstrap script.
+Update the manager version in `plenty.toml` and the version banner in `src/main.plenty`, review the change, and tag the approved commit with the matching `vMAJOR.MINOR.PATCH`. The release workflow packages on glibc 2.28 and native Windows x64. It verifies both archives and the standalone Windows installer, then publishes them with their checksums and bootstrap scripts.
 A manual run on a branch builds downloadable test artifacts. Published tags and
 assets should be treated as immutable.
 
 ## Setup and commands
 
-Run the downloaded native `plenty-manager setup`. It copies itself into its
-private per-user `bin` directory, creates `plenty` and `plentyc` symlink proxies,
+The installers run setup. To set up a manager extracted from an archive, run `plenty-manager setup`. It copies itself into its
+private per-user `bin` directory, installs the `plenty` and `plentyc` proxies,
 and prints the directory to add to PATH. It never edits shell startup files.
 Setup refuses existing names rather than implementing implicit self-update;
 manual binary replacement remains the recovery/update route for the manager.
@@ -158,15 +150,13 @@ Dispatch, show, list, default and remove do not read release metadata or use net
 No invocation silently installs anything. Missing selections print the exact
 install command. Run accepts only `plenty` and `plentyc`, uses the absolute
 installation path, preserves cwd/environment/native argument bytes and streams,
-and replaces its own process. PID, signals and status pass directly through.
+and returns the compiler’s exit status. On Linux the proxy replaces its own process, preserving its PID. On Windows the proxy launches the compiler and waits for it to exit.
 `PLENTY_TOOLCHAIN` is set in that environment so nested proxies retain selection.
 
 ## Storage and recovery
 
 `PLENTY_MANAGER_HOME` overrides the manager directory (must be absolute and
-nonempty). Otherwise use the XDG data directory, falling back to
-`~/.local/share/plenty-manager`. Directory creation restricts the manager directory
-to mode 0700; native-byte paths and Unicode work on the admitted host.
+nonempty). On Windows the default is `%LOCALAPPDATA%\plenty-manager`. On Linux the manager uses the XDG data directory, falling back to `~/.local/share/plenty-manager`, and creates its directory with mode 0700.
 
 ```
 bin/plenty-manager, bin/plenty, bin/plentyc
@@ -231,7 +221,7 @@ plenty-X.Y.Z-x86_64-unknown-linux-gnu.tar.gz
 plenty-X.Y.Z-x86_64-unknown-linux-gnu.tar.gz.sha256
 ```
 
-The Windows qualification build selects `plenty-X.Y.Z-x86_64-pc-windows-msvc.zip`
+The Windows manager selects `plenty-X.Y.Z-x86_64-pc-windows-msvc.zip`
 and its `.zip.sha256` file. It requires `bin/plenty.exe`, `bin/plentyc.exe` and
 `bin/plenty_dataframe_v1.dll` under the matching release directory. ZIP
 extraction checks member sizes and CRCs before publishing the installation.
