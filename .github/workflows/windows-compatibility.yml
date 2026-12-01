@@ -17,13 +17,19 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: plentylang/plenty
-          ref: 4a3d217f7d10ebc82bb9a3007703ed7600f2f2fb
+          ref: f95d6f0401baf8dfff1440e26fb183aff9673254
           persist-credentials: false
           path: compiler-src
       - name: Build pinned Windows compiler
         id: compiler
         working-directory: compiler-src
         run: cargo build --locked --bin plenty
+      - name: Load Windows trust roots for HTTPS
+        run: |
+          $probe = Join-Path $env:RUNNER_TEMP 'manager trust probe.exe'
+          & ./compiler-src/target/debug/plenty.exe --compile compiler-src/tests/native/windows-trust-roots.plenty -o $probe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $probe
       - name: Check Unicode, empty and missing Windows environment variables
         run: |
           $probe = Join-Path $env:RUNNER_TEMP 'manager environment probe.exe'
