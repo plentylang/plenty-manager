@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: plentylang/plenty
-          ref: 851ebd0bfff7b368c806ffaf95ae4244d9b77545
+          ref: b1c8ef697dd07ebf92ab28abbfc0e73776e24f6d
           persist-credentials: false
           path: compiler-src
       - name: Build pinned Windows compiler
@@ -28,7 +28,7 @@ jobs:
         run: python compiler-src/tests/native/windows-outbound.py compiler-src/target/debug/plenty.exe
       - name: Check Windows trust-anchor restrictions in memory
         working-directory: compiler-src
-        run: cargo test --locked -p plenty-runtime --lib windows_anchor_snapshot_respects_trust_policy
+        run: cargo test --locked -p plenty-runtime --lib windows_anchor_snapshot_
       - name: Load Windows trust roots for HTTPS
         if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
         run: |
