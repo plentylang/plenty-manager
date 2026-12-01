@@ -35,7 +35,7 @@ class Manager(unittest.TestCase):
             'pub const fixture_transport: bool = True\n'
             f'pub const fixture_directory: str = {json.dumps(str(cls.fixtures), ensure_ascii=False)}\n'
             f'pub const repository: str = "{REPOSITORY}"\n'
-            'pub const build_compiler: str = "test compiler"\n')
+            'pub const build_compiler: str = "test compiler"\n', encoding='utf-8')
         cls.manager = cls.base / ('plenty-manager.exe' if os.name == 'nt' else 'plenty-manager')
         subprocess.run([COMPILER, '--fast-compile', '--compile', str(cls.source / 'main.plenty'), '-o', str(cls.manager)], check=True)
         cls.artifacts = []
