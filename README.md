@@ -2,7 +2,7 @@
 
 A native manager written in Plenty, with offline compiler proxies, exact project
 pins, side-by-side installations, GitHub Releases downloads and confined installation.
-Manager binaries are available for Linux x86_64 (glibc 2.28 or newer) and Windows x64.
+Manager v0.1.2 supports Linux x86_64 (glibc 2.28 or newer), Apple Silicon macOS and Windows x64.
 
 Compiler versions come directly from **`plentylang/plenty` GitHub Releases**. The
 repository identity and verified system TLS authenticate downloads; no separate
@@ -12,7 +12,7 @@ catalog, signing key or metadata publication service is required.
 
 **Windows x64.** Download and run [plenty-manager-init.exe](https://github.com/plentylang/plenty-manager/releases/latest/download/plenty-manager-init.exe). Setup installs the manager and compiler proxies in `%LOCALAPPDATA%\plenty-manager\bin`.
 
-**Linux x86_64.** Run the shell installer.
+**Linux x86_64 and Apple Silicon macOS.** Run the shell installer.
 
 ```sh
 curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://github.com/plentylang/plenty-manager/releases/latest/download/install.sh | sh
@@ -20,7 +20,7 @@ curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://github.com/
 
 The shell installer verifies the archive against its embedded SHA-256 before running setup.
 
-On either platform, add the directory printed by setup to PATH. In a terminal with the updated PATH, run `plenty-manager update` to install and select the stable compiler, then `plenty --version` to check it.
+Add the directory printed by setup to PATH. In a terminal with the updated PATH, run `plenty-manager update` to install and select the stable compiler, then `plenty --version` to check it.
 
 ## Build and qualification
 
