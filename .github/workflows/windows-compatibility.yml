@@ -108,5 +108,12 @@ jobs:
         if: ${{ !cancelled() && steps.manager.outcome == 'success' }}
         run: ./tests/qualify-windows-installer.ps1 -Manager target/probe/plenty-manager.exe
       - name: Exercise fresh setup, update and compiler dispatch
+        id: live
         if: ${{ !cancelled() && steps.manager.outcome == 'success' && steps.bootstrap.outcome == 'success' }}
         run: python scripts/probe-manager.py target/probe/plenty-manager.exe "$env:RUNNER_TEMP/$env:BOOTSTRAP"
+      - name: Diagnose Windows server trust after a failed manager probe
+        if: ${{ failure() && steps.live.outcome == 'failure' }}
+        timeout-minutes: 2
+        run: |
+          Add-Type -Path ./tests/windows/ReleaseServerTrust.cs
+          [ReleaseServerTrust]::Check('api.github.com', 443)
