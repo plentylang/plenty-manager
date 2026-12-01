@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: plentylang/plenty
-          ref: 740480e1def3c2f5613aeb9df838dc27df1e0fd5
+          ref: 255050c454fd1e0cbcd814dbc19b5850cf923d53
           persist-credentials: false
           path: compiler-src
       - name: Build pinned Windows compiler
@@ -69,6 +69,10 @@ jobs:
         if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
         working-directory: compiler-src
         run: cargo test --locked -p plenty-runtime --lib lock_copy_outlives_owner_process
+      - name: Verify foreground launch, child arguments, streams, status and lock lifetime
+        if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
+        timeout-minutes: 3
+        run: python compiler-src/tests/native/windows-dispatch.py compiler-src/target/debug/plenty.exe
       - name: Check manager home filesystem operations independently
         if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
         run: |
