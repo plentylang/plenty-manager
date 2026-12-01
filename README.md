@@ -220,6 +220,11 @@ plenty-X.Y.Z-x86_64-unknown-linux-gnu.tar.gz
 plenty-X.Y.Z-x86_64-unknown-linux-gnu.tar.gz.sha256
 ```
 
+The Windows qualification build selects `plenty-X.Y.Z-x86_64-pc-windows-msvc.zip`
+and its `.zip.sha256` file. It requires `bin/plenty.exe`, `bin/plentyc.exe` and
+`bin/plenty_dataframe_v1.dll` under the matching release directory. ZIP
+extraction checks member sizes and CRCs before publishing the installation.
+
 Both asset names and browser-download URLs must match the selected repository,
 tag and host. The checksum file must identify that exact archive. SHA-256 and the
 API's archive size detect inconsistent/truncated downloads; authentication comes

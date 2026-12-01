@@ -10,10 +10,11 @@ import tarfile
 import tempfile
 import time
 import unittest
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPILER = os.environ['PLENTY_MANAGER_COMPILER']
-# A Linux compiler can exercise the Darwin package policy with local tar fixtures.
+# A Linux compiler can also exercise platform-specific package policies with local fixtures.
 HOST = os.environ.get('PLENTY_MANAGER_FIXTURE_HOST', 'x86_64-unknown-linux-gnu')
 REPOSITORY = 'plentylang/plenty'
 API = f'https://api.github.com/repos/{REPOSITORY}/releases'
@@ -34,15 +35,16 @@ class Manager(unittest.TestCase):
             'pub const fixture_transport: bool = True\n'
             f'pub const fixture_directory: str = {json.dumps(str(cls.fixtures), ensure_ascii=False)}\n'
             f'pub const repository: str = "{REPOSITORY}"\n'
-            'pub const build_compiler: str = "test compiler"\n')
-        cls.manager = cls.base / 'plenty-manager'
+            'pub const build_compiler: str = "test compiler"\n', encoding='utf-8')
+        cls.manager = cls.base / ('plenty-manager.exe' if os.name == 'nt' else 'plenty-manager')
         subprocess.run([COMPILER, '--fast-compile', '--compile', str(cls.source / 'main.plenty'), '-o', str(cls.manager)], check=True)
         cls.artifacts = []
         for version in ('0.1.0', '0.2.0'):
             cls.artifacts.append(cls.archive(version))
         cls.publish()
-        (cls.base / 'plenty').symlink_to(cls.manager)
-        (cls.base / 'plentyc').symlink_to(cls.manager)
+        if os.name != 'nt':
+            (cls.base / 'plenty').symlink_to(cls.manager)
+            (cls.base / 'plentyc').symlink_to(cls.manager)
 
     @classmethod
     def tearDownClass(cls):
@@ -52,25 +54,33 @@ class Manager(unittest.TestCase):
     def archive(cls, version, hostile=None):
         dest = cls.base / f'{version}.tar.gz'
         root = f'plenty-{version}-{HOST}'
-        with tarfile.open(dest, 'w:gz', format=tarfile.GNU_FORMAT) as archive:
-            data = (f'#!/bin/sh\ncase "$1" in\n'
-                    '--sleep) sleep 2;;\n'
-                    '--nested) exec plenty --version;;\n'
-                    '--raw) shift; printf "%s" "$1";;\n'
-                    '--exit) exit 43;;\n'
-                    f'*) printf "compiler {version} %s\\n" "$PLENTY_TOOLCHAIN";;\nesac\n').encode()
-            engines = (['libplenty_dataframe_v1.dylib'] if HOST == 'aarch64-apple-darwin'
-                       else ['libplenty_dataframe_v1.so', 'libplenty_linalg_v1.so'])
-            for name, content in [('bin/plenty', data), ('bin/plentyc', data),
-                                  *((f'bin/{engine}', b'fixture') for engine in engines)]:
-                info = tarfile.TarInfo(f'{root}/{name}')
-                info.size = len(content)
-                info.mode = 0o755
-                archive.addfile(info, io.BytesIO(content))
-            if hostile:
-                info = tarfile.TarInfo(hostile)
-                info.size = 1
-                archive.addfile(info, io.BytesIO(b'x'))
+        if HOST == 'x86_64-pc-windows-msvc':
+            dest = cls.base / f'{version}.zip'
+            with zipfile.ZipFile(dest, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+                for name in ('plenty.exe', 'plentyc.exe', 'plenty_dataframe_v1.dll'):
+                    archive.writestr(f'{root}/bin/{name}', name.encode())
+                if hostile:
+                    archive.writestr(hostile, b'x')
+        else:
+            with tarfile.open(dest, 'w:gz', format=tarfile.GNU_FORMAT) as archive:
+                data = (f'#!/bin/sh\ncase "$1" in\n'
+                        '--sleep) sleep 2;;\n'
+                        '--nested) exec plenty --version;;\n'
+                        '--raw) shift; printf "%s" "$1";;\n'
+                        '--exit) exit 43;;\n'
+                        f'*) printf "compiler {version} %s\\n" "$PLENTY_TOOLCHAIN";;\nesac\n').encode()
+                engines = (['libplenty_dataframe_v1.dylib'] if HOST == 'aarch64-apple-darwin'
+                           else ['libplenty_dataframe_v1.so', 'libplenty_linalg_v1.so'])
+                for name, content in [('bin/plenty', data), ('bin/plentyc', data),
+                                      *((f'bin/{engine}', b'fixture') for engine in engines)]:
+                    info = tarfile.TarInfo(f'{root}/{name}')
+                    info.size = len(content)
+                    info.mode = 0o755
+                    archive.addfile(info, io.BytesIO(content))
+                if hostile:
+                    info = tarfile.TarInfo(hostile)
+                    info.size = 1
+                    archive.addfile(info, io.BytesIO(b'x'))
         content = dest.read_bytes()
         return dict(version=version, host=HOST, url=str(dest), size=len(content), sha256=hashlib.sha256(content).hexdigest())
 
@@ -87,7 +97,8 @@ class Manager(unittest.TestCase):
         data = []
         for item in cls.artifacts if artifacts is None else artifacts:
             version = item['version']
-            name = f"plenty-{version}-{item['host']}.tar.gz"
+            extension = 'zip' if item['host'] == 'x86_64-pc-windows-msvc' else 'tar.gz'
+            name = f"plenty-{version}-{item['host']}.{extension}"
             url = f'{DOWNLOAD}/v{version}/{name}'
             release = dict(tag_name=f'v{version}', draft=False, prerelease=False, body='ignored API field',
                            assets=[dict(name=name, size=item['size'], browser_download_url=url),
@@ -95,7 +106,8 @@ class Manager(unittest.TestCase):
                                         browser_download_url=url+'.sha256')])
             data.append(release)
             cls.response(url, Path(item['url']).read_bytes())
-            cls.response(url+'.sha256', f"{item['sha256']}  {name}\n".encode())
+            marker = "*" if extension == "zip" else " "
+            cls.response(url+'.sha256', f"{item['sha256']} {marker}{name}\n".encode())
         if releases is not None:
             data = releases
         cls.response(API+'?per_page=100&page=1', json.dumps(data).encode())
@@ -121,6 +133,23 @@ class Manager(unittest.TestCase):
         else:
             self.assertNotEqual(result.returncode, 0)
         return result
+
+    @unittest.skipUnless(HOST == 'x86_64-pc-windows-msvc', 'Windows release layout')
+    def test_windows_compiler_zip(self):
+        self.run_manager('update')
+        package = f'plenty-0.2.0-{HOST}'
+        installed = self.home / 'toolchains' / f'0.2.0-{HOST}'
+        receipt = json.loads((installed / 'artifact.json').read_text())
+        self.assertEqual(receipt['url'], f'{DOWNLOAD}/v0.2.0/{package}.zip')
+        for name in ('plenty.exe', 'plentyc.exe', 'plenty_dataframe_v1.dll'):
+            self.assertEqual((installed / 'payload' / package / 'bin' / name).read_bytes(), name.encode())
+        self.run_manager('install', '0.2.0')
+        for member in ('bin/PLENTY.EXE', 'bin/plenty.exe:stream', '../escape'):
+            with self.subTest(member=member):
+                artifact = self.archive('0.3.0', f'plenty-0.3.0-{HOST}/{member}')
+                self.publish([artifact])
+                self.run_manager('install', '0.3.0', success=False)
+                self.assertFalse((self.home / 'toolchains' / f'0.3.0-{HOST}').exists())
 
     def install_both(self):
         self.run_manager('install', '0.1.0')
