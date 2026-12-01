@@ -33,8 +33,8 @@ PLENTY_MANAGER_COMPILER=/absolute/path/to/plenty python3 -B -m unittest discover
 The tests use only Python's standard library. Neither Python, Rust, Cargo nor a
 Plenty compiler is needed to run the native manager. The build
 receipt records exact compiler/manager SHA-256 identities and compiler version.
-Only native Linux x86_64 GNU builds are admitted. ARM, macOS and Windows manager
-binaries remain unqualified even though compiler release archives exist there.
+The public manager release currently ships Linux x86_64 GNU binaries. Native
+Windows x64 qualification builds are available from the Windows workflow.
 
 ### Apple Silicon compatibility check
 
@@ -75,9 +75,17 @@ Fresh setup passed on a native Windows x64 runner with both the PowerShell
 installer and the standalone init executable. The installed executables matched
 the downloaded manager byte for byte. On the native runner, `update` installed
 the published Windows x64 compiler ZIP for Plenty 0.9.3. The ZIP fixture also
-verified default and project-pin selection in a Unicode directory. Compiler
-dispatch and transfer of the running toolchain lock still need to pass before
-a Windows manager release.
+verified default and project-pin selection in a Unicode directory. The installed
+proxy compiled and ran a program, and explicit `plenty-manager run` launched the
+published compiler. The foreground launch probe checked argument and stream
+forwarding, the compiler's exit status and lock lifetime after proxy termination.
+
+Successful Windows compatibility runs attach `windows-x64-manager`. Extract
+that workflow artifact and run `plenty-manager-init.exe` to try the native
+bootstrap. It contains the same executable bytes as the manager in the ZIP.
+The two SHA-256 files cover the bootstrap and ZIP respectively. The ZIP also
+contains the bootstrap compiler revision and hash, manager hash and licenses.
+The generated PowerShell installer targets versioned release assets once published.
 
 To run the checks on x64 Windows, build the pinned compiler with
 `cargo build --locked --bin plenty` and extract the published Windows x64
