@@ -23,10 +23,10 @@ install_manager() (
     cd "$dir"
     curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL \
         "https://github.com/plentylang/plenty-manager/releases/download/v@VERSION@/$name.tar.gz" -o archive.tar.gz
-    if [ "$os" = Darwin ]; then
-        printf '%s  archive.tar.gz\n' "$digest" | shasum -a 256 -c -
-    else
+    if command -v sha256sum >/dev/null 2>&1; then
         printf '%s  archive.tar.gz\n' "$digest" | sha256sum -c -
+    else
+        printf '%s  archive.tar.gz\n' "$digest" | shasum -a 256 -c -
     fi
     tar -xzf archive.tar.gz
     "./$name/plenty-manager" setup
