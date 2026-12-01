@@ -53,6 +53,12 @@ def main(manager, bootstrap):
             (payload / bootstrap.name).symlink_to(bootstrap, target_is_directory=True)
         (installation / 'artifact.json').write_text(json.dumps(dict(
             version=version, host=host, url='', size=0, sha256='')))
+        # List must recover the latest immutable journal record and skip hidden stages.
+        (home / 'state-1').write_text(json.dumps(dict(sequence=1, default='')))
+        (home / 'state-2').write_text(json.dumps(dict(sequence=2, default=version)))
+        (home / 'toolchains' / '.install-partial').mkdir()
+        check('list installed toolchains and recover journal default', home,
+              [manager, 'list'], f'{version}-{host}\ndefault: {version}')
         check('explicit dispatch to published compiler', home,
               [manager, 'run', version, '--', 'plenty', '--version'], reference)
 
