@@ -17,14 +17,18 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: plentylang/plenty
-          ref: f95d6f0401baf8dfff1440e26fb183aff9673254
+          ref: 737c67e917649f4bf24b69dc27c4f518f6cd2310
           persist-credentials: false
           path: compiler-src
       - name: Build pinned Windows compiler
         id: compiler
         working-directory: compiler-src
         run: cargo build --locked --bin plenty
+      - name: Check Windows trust-anchor restrictions in memory
+        working-directory: compiler-src
+        run: cargo test --locked -p plenty-runtime --lib windows_anchor_snapshot_respects_trust_policy
       - name: Load Windows trust roots for HTTPS
+        if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
         run: |
           $probe = Join-Path $env:RUNNER_TEMP 'manager trust probe.exe'
           & ./compiler-src/target/debug/plenty.exe --compile compiler-src/tests/native/windows-trust-roots.plenty -o $probe
