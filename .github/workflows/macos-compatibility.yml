@@ -1,5 +1,6 @@
 name: Apple Silicon manager compatibility
 on:
+  workflow_call:
   workflow_dispatch:
   push:
     branches: ['macos/compatibility-check', 'manager/darwin-private-publication', 'manager/qualify-darwin-archive']
@@ -12,7 +13,7 @@ jobs:
     env:
       BOOTSTRAP: plenty-0.9.3-aarch64-apple-darwin
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: plentylang/plenty
@@ -41,10 +42,14 @@ jobs:
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("plenty.toml","rb"))["package"]["version"])')
           name="plenty-manager-$version-aarch64-apple-darwin"
           scratch=$(mktemp -d)
-          mkdir -p "$scratch/$name" "$scratch/dist" "$scratch/transport"
-          cp target/probe/plenty-manager "$scratch/$name/"
-          tar -C "$scratch" -czf "$scratch/dist/$name.tar.gz" "$name"
-          python3 scripts/render-installers.py "$version" "$scratch/dist"
+          dist="$GITHUB_WORKSPACE/target/macos-dist"
+          mkdir -p "$scratch/$name" "$dist" "$scratch/transport"
+          cp target/probe/{plenty-manager,build.json} README.md LICENSE-APACHE LICENSE-MIT "$scratch/$name/"
+          cp -R "$RUNNER_TEMP/$BOOTSTRAP/licenses" "$RUNNER_TEMP/$BOOTSTRAP/THIRD-PARTY-NOTICES.md" "$scratch/$name/"
+          git -C compiler-src rev-parse HEAD > "$scratch/$name/compiler-revision.txt"
+          tar -C "$scratch" -czf "$dist/$name.tar.gz" "$name"
+          (cd "$dist" && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
+          python3 scripts/render-installers.py "$version" "$dist"
           cat > "$scratch/transport/curl" <<'SH'
           #!/bin/sh
           set -eu
@@ -55,9 +60,9 @@ jobs:
           SH
           chmod +x "$scratch/transport/curl"
           export EXPECTED_URL="https://github.com/plentylang/plenty-manager/releases/download/v$version/$name.tar.gz"
-          export MANAGER_ARCHIVE="$scratch/dist/$name.tar.gz"
+          export MANAGER_ARCHIVE="$dist/$name.tar.gz"
           export PLENTY_MANAGER_HOME="$scratch/manager home"
-          PATH="$scratch/transport:$PATH" sh "$scratch/dist/install.sh"
+          PATH="$scratch/transport:$PATH" sh "$dist/install.sh"
           cmp target/probe/plenty-manager "$PLENTY_MANAGER_HOME/bin/plenty-manager"
           test "$(readlink "$PLENTY_MANAGER_HOME/bin/plenty")" = plenty-manager
           test "$(readlink "$PLENTY_MANAGER_HOME/bin/plentyc")" = plenty-manager
@@ -87,3 +92,9 @@ jobs:
             echo "::endgroup::"
           done
           exit "$status"
+      - name: Save the qualified Apple Silicon manager archive
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: macos-arm64-manager
+          path: target/macos-dist/*.tar.gz*
+          if-no-files-found: error
