@@ -143,6 +143,14 @@ class Manager(unittest.TestCase):
         self.assertEqual(receipt['url'], f'{DOWNLOAD}/v0.2.0/{package}.zip')
         for name in ('plenty.exe', 'plentyc.exe', 'plenty_dataframe_v1.dll'):
             self.assertEqual((installed / 'payload' / package / 'bin' / name).read_bytes(), name.encode())
+        project = Path(self.temp.name) / 'project ü'
+        member = project / 'member'
+        member.mkdir(parents=True)
+        self.assertIn(b'source: default', self.run_manager('show', cwd=member).stdout)
+        (project / 'plenty-toolchain.toml').write_text('[toolchain]\nversion="0.1.0"\n', encoding='utf-8')
+        selected = self.run_manager('show', cwd=member).stdout.replace(b'\\', b'/')
+        self.assertIn(b'version: 0.1.0', selected)
+        self.assertIn(b'/bin/plenty.exe', selected)
         self.run_manager('install', '0.2.0')
         for member in ('bin/PLENTY.EXE', 'bin/plenty.exe:stream', '../escape'):
             with self.subTest(member=member):

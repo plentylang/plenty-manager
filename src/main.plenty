@@ -303,6 +303,10 @@ def installed(base: &Path, value: &strview) -> Result[Path, Error]:
         return Err(fail("installed artifact receipt does not match its release identity"))
     Ok(directory)
 
+def compiler_path(directory: &Path, value: &strview, tool: &strview) -> Result[Path, Error]:
+    suffix = ".exe" if host == "x86_64-pc-windows-msvc" else ""
+    Ok(directory.join(&leaf(&f"payload/plenty-{value}-{host}/bin/{tool}{suffix}"?)?)?)
+
 def dispatch(base: &Path, value: str, tool: &strview, arguments: &list[list[u8]], start: i64) -> Result[(), Error]:
     if tool != "plenty" and tool != "plentyc":
         return Err(fail("run accepts only plenty or plentyc"))
@@ -311,7 +315,7 @@ def dispatch(base: &Path, value: str, tool: &strview, arguments: &list[list[u8]]
     lease_path = base.join(&leaf(&f"locks/{value}-{host}"?)?)?
     lease = locks.acquire_now(&lease_path, locks.Mode.Shared)?
     directory = installed(base, &value)?
-    executable = directory.join(&leaf(&f"payload/plenty-{value}-{host}/bin/{tool}"?)?)?
+    executable = compiler_path(&directory, &value, tool)?
     mut command = process.command_bytes(executable.as_bytes())?
     for i in range(start, len(arguments)):
         command.arg_bytes(&arguments[i])?
@@ -687,7 +691,7 @@ def execute(arguments: &list[list[u8]]) -> Result[(), Error]:
             return Err(fail("show takes no arguments"))
         value, source = selected(&parent)?
         directory = installation(&base, &value)?
-        executable = directory.join(&leaf(&f"payload/plenty-{value}-{host}/bin/plenty"?)?)?
+        executable = compiler_path(&directory, &value, "plenty")?
         print("version:", value, "source:", source, "executable:", executable.to_string()?, "installed:", open_installation(&directory)?.is_some())?
         return Ok(())
     if command == "list":
