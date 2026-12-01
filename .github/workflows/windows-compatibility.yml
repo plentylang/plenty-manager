@@ -121,7 +121,7 @@ jobs:
         run: python tests/windows/check-command-names.py target/probe/plenty-manager.exe
       - name: Exercise the generated PowerShell installer
         if: ${{ !cancelled() && steps.manager.outcome == 'success' }}
-        run: ./tests/qualify-windows-installer.ps1 -Manager target/probe/plenty-manager.exe
+        run: ./tests/qualify-windows-installer.ps1 -Manager target/probe/plenty-manager.exe -CompilerSource compiler-src -Out target/windows-dist
       - name: Exercise Windows compiler ZIP installation with local release fixtures
         if: ${{ !cancelled() && steps.manager.outcome == 'success' }}
         env:
@@ -139,3 +139,10 @@ jobs:
         run: |
           Add-Type -Path ./tests/windows/ReleaseServerTrust.cs
           [ReleaseServerTrust]::Check('api.github.com', 443)
+
+      - name: Save the qualified Windows installer and manager ZIP
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: windows-x64-manager
+          path: target/windows-dist/
+          if-no-files-found: error
