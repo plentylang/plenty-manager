@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: plentylang/plenty
-          ref: 0677c9411716e64a55b41aa7a79f464481980381
+          ref: 740480e1def3c2f5613aeb9df838dc27df1e0fd5
           persist-credentials: false
           path: compiler-src
       - name: Build pinned Windows compiler
@@ -65,6 +65,10 @@ jobs:
       - name: Check native Windows manager lock acquisition and contention
         if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
         run: ./compiler-src/tests/native/windows-lock.ps1 -Compiler compiler-src/target/debug/plenty.exe
+      - name: Verify the shared compiler lock survives owner process death
+        if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
+        working-directory: compiler-src
+        run: cargo test --locked -p plenty-runtime --lib lock_copy_outlives_owner_process
       - name: Check manager home filesystem operations independently
         if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
         run: |
