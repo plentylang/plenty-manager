@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: plentylang/plenty
-          ref: b1c8ef697dd07ebf92ab28abbfc0e73776e24f6d
+          ref: 2d337792290d1c512c77d169d41e0a86c96186ff
           persist-credentials: false
           path: compiler-src
       - name: Build pinned Windows compiler
