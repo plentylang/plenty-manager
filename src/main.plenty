@@ -406,8 +406,13 @@ def release_version(release: &Release) -> Result[str, Error]:
     candidate = release.tag_name[1:]?
     Ok(candidate if exact(&candidate) else "")
 
+def archive_name(selected: &strview) -> Result[str, AllocError]:
+    if host == "x86_64-pc-windows-msvc":
+        return f"plenty-{selected}-{host}.zip"
+    f"plenty-{selected}-{host}.tar.gz"
+
 def asset_pair(release: &Release, selected: &strview) -> Result[bool, Error]:
-    name = f"plenty-{selected}-{host}.tar.gz"?
+    name = archive_name(selected)?
     checksum = f"{name}.sha256"?
     mut archives = 0
     mut checksums = 0
@@ -421,7 +426,7 @@ def asset_pair(release: &Release, selected: &strview) -> Result[bool, Error]:
     Ok(archives == 1 and checksums == 1)
 
 def artifact(release: &Release, selected: str) -> Result[Artifact, Error]:
-    name = f"plenty-{selected}-{host}.tar.gz"?
+    name = archive_name(selected)?
     prefix = f"https://github.com/{release_source.repository}/releases/download/v{selected}/"?
     mut size = 0
     for asset in &release.assets:
@@ -466,51 +471,80 @@ def validate_gzip(file: io.FileStream) -> Result[(), Error]:
         pass
     Ok(())
 
-def validate_archive(file: io.FileStream, expected: &strview) -> Result[(), Error]:
-    inflater = compress.decompressor(compress.Format.Gzip, file, 1073741824)?
-    mut reader = archive.tar_reader(inflater)?
-    mut seen: set[str] = set()?
-    mut required = {f"{expected}/bin/plenty"?, f"{expected}/bin/plentyc"?}?
-    if host == "aarch64-apple-darwin":
-        required.add(f"{expected}/bin/libplenty_dataframe_v1.dylib"?)?
+def validate_entry(entry: &archive.Entry, expected: &strview, seen: &mut set[str], required: &mut set[str]) -> Result[(), Error]:
+    raw_name = entry.name.to_text()?
+    name = if entry.kind == archive.EntryKind.Directory and raw_name.endswith("/"):
+        raw_name[:-1]?
     else:
-        required.add(f"{expected}/bin/libplenty_dataframe_v1.so"?)?
-        required.add(f"{expected}/bin/libplenty_linalg_v1.so"?)?
-    while True:
-        match reader.next()?:
-            case Nothing:
-                break
-            case Some(entry):
-                raw_name = entry.name.to_text()?
-                name = if entry.kind == archive.EntryKind.Directory and raw_name.endswith("/"):
-                    raw_name[:-1]?
-                else:
-                    raw_name
-                if name in seen:
-                    return Err(fail("duplicate archive entry"))
-                if len(seen) >= 50000:
-                    return Err(fail("too many archive entries"))
-                seen.add(name)?
-                # Every path is checked by confined extraction as well. This
-                # stricter first pass enforces one exact release layout.
-                parts = name.split("/")?
-                if len(parts) == 0 or parts[0] != expected:
-                    return Err(fail("unexpected release archive root"))
-                for part in &parts:
-                    if part == "" or part == "." or part == "..":
-                        return Err(fail("unsafe archive path"))
-                match entry.kind:
-                    case archive.EntryKind.File:
-                        if name in required:
-                            if entry.size == 0:
-                                return Err(fail("empty required release file"))
-                            drop(required.discard(name))
-                    case archive.EntryKind.Directory:
-                        pass
-                    case _:
-                        return Err(fail("release archives must not contain links or special files"))
-    if len(required) != 0:
-        return Err(fail("release archive lacks compilers or matching host engines"))
+        raw_name
+    key = name.lower()? if host == "x86_64-pc-windows-msvc" else name
+    if key in seen:
+        return Err(fail("duplicate archive entry"))
+    if len(seen) >= 50000:
+        return Err(fail("too many archive entries"))
+    seen.add(key)?
+    # Every path is checked by confined extraction as well. This
+    # stricter first pass enforces one exact release layout.
+    parts = name.split("/")?
+    if len(parts) == 0 or parts[0] != expected:
+        return Err(fail("unexpected release archive root"))
+    for part in &parts:
+        if host == "x86_64-pc-windows-msvc":
+            if ":" in part or "\\" in part or part.endswith(".") or part.endswith(" "):
+                return Err(fail("unsafe Windows archive path"))
+        if part == "" or part == "." or part == "..":
+            return Err(fail("unsafe archive path"))
+    match entry.kind:
+        case archive.EntryKind.File:
+            if name in required:
+                if entry.size == 0:
+                    return Err(fail("empty required release file"))
+                drop(required.discard(name))
+        case archive.EntryKind.Directory:
+            pass
+        case _:
+            return Err(fail("release archives must not contain links or special files"))
+    Ok(())
+
+def extract_release(stage: &Root, expected: &strview) -> Result[(), Error]:
+    mut seen: set[str] = set()?
+    mut policy = archive.policy()
+    policy.max_entries = 50000
+    policy.max_total_size = 1073741824
+    policy.max_entry_size = 536870912
+    policy.max_ratio = 1000
+    cancel = sync.CancellationToken()?
+    download = leaf("download")?
+    payload = leaf("payload")?
+    if host == "x86_64-pc-windows-msvc":
+        mut required = {f"{expected}/bin/plenty.exe"?, f"{expected}/bin/plentyc.exe"?, f"{expected}/bin/plenty_dataframe_v1.dll"?}?
+        mut reader = archive.zip_reader(stage.read_file(&download)?, 50000)?
+        for entry in reader.entries():
+            validate_entry(entry, expected, &mut seen, &mut required)?
+        if len(required) != 0:
+            return Err(fail("release archive lacks compilers or matching host engines"))
+        drop(archive.extract_zip(&mut reader, stage, &payload, &policy, &cancel)?)
+    else:
+        validate_gzip(stage.read_file(&download)?)?
+        mut required = {f"{expected}/bin/plenty"?, f"{expected}/bin/plentyc"?}?
+        if host == "aarch64-apple-darwin":
+            required.add(f"{expected}/bin/libplenty_dataframe_v1.dylib"?)?
+        else:
+            required.add(f"{expected}/bin/libplenty_dataframe_v1.so"?)?
+            required.add(f"{expected}/bin/libplenty_linalg_v1.so"?)?
+        inflater = compress.decompressor(compress.Format.Gzip, stage.read_file(&download)?, 1073741824)?
+        mut reader = archive.tar_reader(inflater)?
+        while True:
+            match reader.next()?:
+                case Nothing:
+                    break
+                case Some(entry):
+                    validate_entry(&entry, expected, &mut seen, &mut required)?
+        if len(required) != 0:
+            return Err(fail("release archive lacks compilers or matching host engines"))
+        stream = compress.decompressor(compress.Format.Gzip, stage.read_file(&download)?, 1073741824)?
+        mut tar = archive.tar_reader(stream)?
+        drop(archive.extract_tar(&mut tar, stage, &payload, &policy, &cancel)?)
     Ok(())
 
 def install(base: &Path, artifact: &Artifact) -> Result[(), Error]:
@@ -539,23 +573,14 @@ def install(base: &Path, artifact: &Artifact) -> Result[(), Error]:
     drop(content)
     download.close()?
     root_name = f"plenty-{artifact.version}-{host}"?
-    validate_gzip(stage.root().read_file(&leaf("download")?)?)?
-    validate_archive(stage.root().read_file(&leaf("download")?)?, &root_name)?
-    inflater = compress.decompressor(compress.Format.Gzip, stage.root().read_file(&leaf("download")?)?, 1073741824)?
-    mut reader = archive.tar_reader(inflater)?
-    mut policy = archive.policy()
-    policy.max_entries = 50000
-    policy.max_total_size = 1073741824
-    policy.max_entry_size = 536870912
-    policy.max_ratio = 1000
-    cancel = sync.CancellationToken()?
-    drop(archive.extract_tar(&mut reader, stage.root(), &leaf("payload")?, &policy, &cancel)?)
-    payload = stage.root().open_dir(&leaf("payload")?)?
-    tree = payload.open_dir(&leaf(&root_name)?)?
-    bin = tree.open_dir(&leaf("bin")?)?
-    for compiler in ["plenty", "plentyc"]?:
-        executable = bin.read_file(&leaf(&compiler)?)?
-        fs.set_file_unix_mode(&executable, 0o755u32)?
+    extract_release(stage.root(), &root_name)?
+    if host != "x86_64-pc-windows-msvc":
+        payload = stage.root().open_dir(&leaf("payload")?)?
+        tree = payload.open_dir(&leaf(&root_name)?)?
+        bin = tree.open_dir(&leaf("bin")?)?
+        for compiler in ["plenty", "plentyc"]?:
+            executable = bin.read_file(&leaf(&compiler)?)?
+            fs.set_file_unix_mode(&executable, 0o755u32)?
     mut metadata = stage.root().create_file(&leaf("artifact.json")?)?
     io.write_all(&mut metadata, &receipt)?
     metadata.sync()?
