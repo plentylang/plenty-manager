@@ -107,6 +107,13 @@ jobs:
       - name: Exercise the generated PowerShell installer
         if: ${{ !cancelled() && steps.manager.outcome == 'success' }}
         run: ./tests/qualify-windows-installer.ps1 -Manager target/probe/plenty-manager.exe
+      - name: Exercise Windows compiler ZIP installation with local release fixtures
+        if: ${{ !cancelled() && steps.manager.outcome == 'success' }}
+        env:
+          PLENTY_MANAGER_FIXTURE_HOST: x86_64-pc-windows-msvc
+        run: |
+          $env:PLENTY_MANAGER_COMPILER = (Resolve-Path compiler-src/target/debug/plenty.exe).Path
+          python -B -m unittest discover -s tests -p test_manager.py -k test_windows_compiler_zip
       - name: Exercise fresh setup, update and compiler dispatch
         id: live
         if: ${{ !cancelled() && steps.manager.outcome == 'success' && steps.bootstrap.outcome == 'success' }}

@@ -441,8 +441,8 @@ def artifact(release: &Release, selected: str) -> Result[Artifact, Error]:
                 return Err(fail("release checksum file exceeds size limit"))
     content = fetch(&f"{prefix}{name}.sha256"?, 4096)?
     checksum = content.to_text()?.strip()?
-    expected_suffix = f"  {name}"?
-    if checksum.byte_len() != 64 + expected_suffix.byte_len() or not checksum.endswith(&expected_suffix):
+    # sha256sum writes a space for text mode and an asterisk for binary mode.
+    if checksum.byte_len() != 66 + name.byte_len() or not (checksum.endswith(&f"  {name}"?) or checksum.endswith(&f" *{name}"?)):
         return Err(fail("invalid release checksum file"))
     digest = checksum[:64]?
     if encoding.hex_from_text(&digest)?.len() != 32:

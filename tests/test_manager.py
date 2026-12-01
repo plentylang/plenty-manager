@@ -36,14 +36,15 @@ class Manager(unittest.TestCase):
             f'pub const fixture_directory: str = {json.dumps(str(cls.fixtures), ensure_ascii=False)}\n'
             f'pub const repository: str = "{REPOSITORY}"\n'
             'pub const build_compiler: str = "test compiler"\n')
-        cls.manager = cls.base / 'plenty-manager'
+        cls.manager = cls.base / ('plenty-manager.exe' if os.name == 'nt' else 'plenty-manager')
         subprocess.run([COMPILER, '--fast-compile', '--compile', str(cls.source / 'main.plenty'), '-o', str(cls.manager)], check=True)
         cls.artifacts = []
         for version in ('0.1.0', '0.2.0'):
             cls.artifacts.append(cls.archive(version))
         cls.publish()
-        (cls.base / 'plenty').symlink_to(cls.manager)
-        (cls.base / 'plentyc').symlink_to(cls.manager)
+        if os.name != 'nt':
+            (cls.base / 'plenty').symlink_to(cls.manager)
+            (cls.base / 'plentyc').symlink_to(cls.manager)
 
     @classmethod
     def tearDownClass(cls):
@@ -105,7 +106,8 @@ class Manager(unittest.TestCase):
                                         browser_download_url=url+'.sha256')])
             data.append(release)
             cls.response(url, Path(item['url']).read_bytes())
-            cls.response(url+'.sha256', f"{item['sha256']}  {name}\n".encode())
+            marker = "*" if extension == "zip" else " "
+            cls.response(url+'.sha256', f"{item['sha256']} {marker}{name}\n".encode())
         if releases is not None:
             data = releases
         cls.response(API+'?per_page=100&page=1', json.dumps(data).encode())
