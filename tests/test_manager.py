@@ -148,7 +148,7 @@ class Manager(unittest.TestCase):
         member.mkdir(parents=True)
         self.assertIn(b'source: default', self.run_manager('show', cwd=member).stdout)
         (project / 'plenty-toolchain.toml').write_text('[toolchain]\nversion="0.1.0"\n', encoding='utf-8')
-        selected = self.run_manager('show', cwd=member).stdout.replace(b'\\', b'/')
+        selected = self.run_manager('show', cwd=member).stdout.replace(b'\\\\', b'/')
         self.assertIn(b'version: 0.1.0', selected)
         self.assertIn(b'/bin/plenty.exe', selected)
         self.run_manager('install', '0.2.0')
