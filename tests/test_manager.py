@@ -1,4 +1,5 @@
 """Native integration against GitHub release fixtures; never contacts the network."""
+import errno
 import hashlib
 import io
 import json
@@ -297,17 +298,29 @@ class Manager(unittest.TestCase):
         self.run_manager('default', '0.1.0', executable=installed_manager)
         self.assertIn(b'compiler 0.1.0', self.run_manager('--version', executable=self.home/'bin'/'plenty').stdout)
 
+    def assert_escaped_setup_path(self, home, escaped_suffix):
+        env = self.env | {'PLENTY_MANAGER_HOME': str(home)}
+        first_line = self.run_manager('setup', env=env).stdout.splitlines()[0]
+        self.assertTrue(first_line.startswith(b'Add this directory to PATH (escaped display): '), first_line)
+        self.assertTrue(first_line.endswith(b'/manager' + escaped_suffix + b'/bin'), first_line)
+        self.assertTrue((home / 'bin' / 'plenty').is_file())
+
     @unittest.skipIf(os.name == 'nt', 'Unix byte paths')
-    def test_setup_labels_paths_with_nontext_or_controls_as_escaped(self):
-        for suffix, escaped in [(b'\xff', br'\xff'), (b'\n', br'\x0a'),
-                                (b'\xc2\x9b', br'\xc2\x9b'), (b'\xe2\x80\xa8', br'\xe2\x80\xa8')]:
+    def test_setup_labels_invalid_utf8_path_as_escaped(self):
+        home = self.home.with_name(os.fsdecode(b'manager\xff'))
+        try:
+            home.mkdir()
+        except OSError as error:
+            if error.errno in (errno.EILSEQ, errno.EINVAL):
+                self.skipTest('filesystem rejects invalid UTF-8 filenames')
+            raise
+        self.assert_escaped_setup_path(home, br'\xff')
+
+    @unittest.skipIf(os.name == 'nt', 'Unix byte paths')
+    def test_setup_labels_control_paths_as_escaped(self):
+        for suffix, escaped in [('\n', br'\x0a'), ('\u009b', br'\xc2\x9b'), ('\u2028', br'\xe2\x80\xa8')]:
             with self.subTest(suffix=suffix):
-                home = self.home.with_name('manager' + os.fsdecode(suffix))
-                env = self.env | {'PLENTY_MANAGER_HOME': str(home)}
-                first_line = self.run_manager('setup', env=env).stdout.splitlines()[0]
-                self.assertTrue(first_line.startswith(b'Add this directory to PATH (escaped display): '), first_line)
-                self.assertTrue(first_line.endswith(b'/manager' + escaped + b'/bin'), first_line)
-                self.assertTrue((home / 'bin' / 'plenty').is_file())
+                self.assert_escaped_setup_path(self.home.with_name('manager' + suffix), escaped)
 
     def test_concurrent_installs_converge_and_interrupted_update_keeps_default(self):
         children = [subprocess.Popen([self.manager, 'install', '0.1.0'], env=self.env,

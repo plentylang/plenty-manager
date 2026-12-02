@@ -74,6 +74,9 @@ jobs:
           PLENTY_MANAGER_FIXTURE_HOST: aarch64-apple-darwin
         run: |
           python3 -B -m unittest -v \
+            test_manager.Manager.test_native_setup_and_install_without_compiler_rust_or_python_on_path \
+            test_manager.Manager.test_setup_labels_control_paths_as_escaped \
+            test_manager.Manager.test_setup_labels_invalid_utf8_path_as_escaped \
             test_manager.Manager.test_dispatch_rejects_linked_receipt_and_installation \
             test_manager.Manager.test_hostile_archive_and_recovery \
             test_manager.Manager.test_update_filters_prereleases_drafts_and_host_assets
