@@ -617,6 +617,25 @@ def install_windows_executable(bin: &Root, name: &Path, contents: &[u8]) -> Resu
         return Err(fail("an installed executable differs from the downloaded manager"))
     Ok(())
 
+def single_line_path(text: &strview) -> bool:
+    for scalar in text:
+        code = ord(scalar).unwrap()
+        # C0 and C1 control codes, DEL, and Unicode line and paragraph separators.
+        if code < 32u32 or (code >= 127u32 and code <= 159u32) or code == 0x2028u32 or code == 0x2029u32:
+            return False
+    True
+
+def print_unix_setup_path(directory: &Path) -> Result[(), IoError]:
+    match directory.to_text():
+        case Ok(text):
+            if single_line_path(text):
+                return print("Add this directory to PATH:", text)
+        case Err(IoError.Data(DataError.InvalidUtf8)):
+            pass
+        case Err(error):
+            return Err(error)
+    print("Add this directory to PATH (escaped display):", directory.to_string()?)
+
 def setup(base: &Path, parent: &Root, invoked: &Path) -> Result[(), Error]:
     bin = parent.create_dirs(&leaf("bin")?)?
     # The installer invokes the binary by path inside its private download directory.
@@ -641,7 +660,7 @@ def setup(base: &Path, parent: &Root, invoked: &Path) -> Result[(), Error]:
         drop(copied)
         for tool in ["plenty", "plentyc"]?:
             fs.symlink(&leaf("plenty-manager")?, &base.join(&leaf(&f"bin/{tool}"?)?)?)?
-        print("Add this directory to PATH:", base.join(&leaf("bin")?)?.to_string()?)?
+        print_unix_setup_path(&base.join(&leaf("bin")?)?)?
     print("In a terminal with the updated PATH, run these commands to install and check the stable compiler:")?
     print("plenty-manager update")?
     print("plenty --version")?
