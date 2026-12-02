@@ -636,13 +636,15 @@ def setup(base: &Path, parent: &Root, invoked: &Path) -> Result[(), Error]:
         for name in ["plenty.exe", "plentyc.exe", "plenty-manager.exe"]?:
             install_windows_executable(&bin, &leaf(name)?, &copied)?
         print("Add this directory to PATH:", f"{base.to_text()?}\\bin"?)?
-        return Ok(())
-    publish_bytes(&bin, &leaf("plenty-manager")?, &copied, True)?
-    drop(copied)
-    for tool in ["plenty", "plentyc"]?:
-        fs.symlink(&leaf("plenty-manager")?, &base.join(&leaf(&f"bin/{tool}"?)?)?)?
-    print("Add this directory to PATH:", base.join(&leaf("bin")?)?.to_string()?)?
-    print("Shell startup files have not been edited. Then install and explicitly select a default.")?
+    else:
+        publish_bytes(&bin, &leaf("plenty-manager")?, &copied, True)?
+        drop(copied)
+        for tool in ["plenty", "plentyc"]?:
+            fs.symlink(&leaf("plenty-manager")?, &base.join(&leaf(&f"bin/{tool}"?)?)?)?
+        print("Add this directory to PATH:", base.join(&leaf("bin")?)?.to_string()?)?
+    print("In a terminal with the updated PATH, run these commands to install and check the stable compiler:")?
+    print("plenty-manager update")?
+    print("plenty --version")?
     Ok(())
 
 def command_name(invoked: &Path) -> Result[str, Error]:

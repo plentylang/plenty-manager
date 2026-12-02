@@ -289,7 +289,9 @@ class Manager(unittest.TestCase):
 
     def test_native_setup_and_install_without_compiler_rust_or_python_on_path(self):
         self.env['PATH'] = ''
-        self.run_manager('setup')
+        setup = self.run_manager('setup').stdout.decode().splitlines()
+        self.assertTrue(setup[0].startswith('Add this directory to PATH: '), setup)
+        self.assertEqual(setup[-2:], ['plenty-manager update', 'plenty --version'])
         installed_manager = self.home / 'bin' / 'plenty-manager'
         self.run_manager('install', '0.1.0', executable=installed_manager)
         self.run_manager('default', '0.1.0', executable=installed_manager)
