@@ -22,6 +22,8 @@ The shell installer verifies the archive against its embedded SHA-256 before run
 
 Add the directory printed by setup to PATH. In a terminal with the updated PATH, run `plenty-manager update` to install and select the stable compiler, then `plenty --version` to check it.
 
+On Unix, setup labels the directory as an **escaped display** if its name contains invalid UTF-8, control characters or line separators. If you set `PLENTY_MANAGER_HOME` in your shell, you can add that directory with `export PATH="$PLENTY_MANAGER_HOME/bin:$PATH"`.
+
 ## Build and qualification
 
 Linux release builds use the published Plenty 0.9.3 compiler. Its archive digest
