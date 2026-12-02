@@ -106,7 +106,7 @@ assets should be treated as immutable.
 
 The installers run setup. To set up a manager extracted from an archive, run `plenty-manager setup`. It copies itself into its
 private per-user `bin` directory, installs the `plenty` and `plentyc` proxies,
-and prints the directory to add to PATH. It never edits shell startup files.
+and prints the directory to add to PATH followed by the commands to install and verify the stable compiler. It never edits shell startup files.
 Setup refuses existing names rather than implementing implicit self-update;
 manual binary replacement remains the recovery/update route for the manager.
 
