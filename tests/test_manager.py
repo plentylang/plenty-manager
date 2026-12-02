@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -365,8 +366,29 @@ class Manager(unittest.TestCase):
             self.response(API+f'?per_page=100&page={number}', json.dumps(page).encode())
         self.assertIn(b'exceeds 1000', self.run_manager('update', success=False).stderr)
 
+    @unittest.skipUnless(HOST == 'x86_64-unknown-linux-gnu', 'Linux release layout')
+    def test_build_with_installed_compiler_proxy(self):
+        self.run_manager('setup')
+        self.install_both()
+        project = Path(self.temp.name) / 'project'
+        project.mkdir()
+        (project / 'plenty-toolchain.toml').write_text('[toolchain]\nversion="0.2.0"\n')
+        release = f'0.2.0-{HOST}'
+        compiler = self.home/'toolchains'/release/'payload'/f'plenty-{release}'/'bin/plenty'
+        compiler.write_text('#!/bin/sh\n'
+                            f'if [ "$1" = --version ]; then echo "plenty 0.2.0 ({HOST})"; exit; fi\n'
+                            'test "$1" = --compile && printf "%s" "$PLENTY_TOOLCHAIN" > "$4"\n')
+        output = project/'build'
+        command = [sys.executable, ROOT/'scripts/build.py', '--compiler', self.home/'bin/plenty', '--out', output]
+        subprocess.run(command, cwd=project, env=self.env, check=True)
+        receipt = json.loads((output/'build.json').read_text())
+        self.assertEqual(receipt['compiler_sha256'], hashlib.sha256(compiler.read_bytes()).hexdigest())
+        self.assertEqual((output/'plenty-manager').read_text(), '0.2.0')
+        failed = subprocess.run(command + ['--probe-macos'], cwd=project, env=self.env, capture_output=True)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn(b'expected a native aarch64-apple-darwin compiler', failed.stderr)
+
     def test_production_native_build_and_https_redirect_policy(self):
-        import sys
         output = Path(self.temp.name) / 'production build'
         subprocess.run([sys.executable, ROOT/'scripts'/'build.py', '--compiler', COMPILER, '--out', output], check=True)
         receipt = json.loads((output/'build.json').read_text())

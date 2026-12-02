@@ -32,6 +32,8 @@ python3 scripts/build.py --compiler /absolute/path/to/plenty --out target/native
 PLENTY_MANAGER_COMPILER=/absolute/path/to/plenty python3 -B -m unittest discover -s tests -v
 ```
 
+For `--compiler`, you can pass the installed `bin/plenty` proxy (`bin/plenty.exe` on Windows). The build uses the toolchain selected in the calling directory and records the selected compiler executable's SHA-256 in `build.json`.
+
 The tests use only Python's standard library. Neither Python, Rust, Cargo nor a
 Plenty compiler is needed to run the native manager. The build
 receipt records exact compiler/manager SHA-256 identities and compiler version.
