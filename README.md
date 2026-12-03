@@ -2,7 +2,7 @@
 
 A native manager written in Plenty, with offline compiler proxies, exact project
 pins, side-by-side installations, GitHub Releases downloads and confined installation.
-Manager v0.1.2 supports Linux x86_64 (glibc 2.28 or newer), Apple Silicon macOS and Windows x64.
+Manager v0.1.3 supports Linux x86_64 (glibc 2.28 or newer), Apple Silicon macOS and Windows x64.
 
 Compiler versions come directly from **`plentylang/plenty` GitHub Releases**. The
 repository identity and verified system TLS authenticate downloads; no separate
